@@ -1,0 +1,44 @@
+[
+  {
+    "slug": "entrance",
+    "sortOrder": 1,
+    "title": "المدخل",
+    "subtitle": "ما هذه الغرفة، وكيف تُقرأ، قبل أي طموح تقني"
+  },
+  {
+    "slug": "reformulation",
+    "sortOrder": 2,
+    "title": "إعادة الصياغة",
+    "subtitle": "الفكرة كما يجب أن تُفهم، لا كما تُطمأن"
+  },
+  {
+    "slug": "diagnosis",
+    "sortOrder": 3,
+    "title": "التشخيص",
+    "subtitle": "لماذا انكسرت سنتان، بلا تعزية"
+  },
+  {
+    "slug": "studio",
+    "sortOrder": 4,
+    "title": "الاستوديو",
+    "subtitle": "العالم الثابت، واليد، والوكيل، والزمن"
+  },
+  {
+    "slug": "governance",
+    "sortOrder": 5,
+    "title": "الحوكمة",
+    "subtitle": "ما يجعل الوكلاء الضعفاء غير قادرين على تخريب القلب"
+  },
+  {
+    "slug": "horizon",
+    "sortOrder": 6,
+    "title": "ما زيد وما تُرك",
+    "subtitle": "إضافات المُعيد، والاقتراحات غير الملزمة، والهاتف"
+  },
+  {
+    "slug": "mandate",
+    "sortOrder": 7,
+    "title": "التكليف",
+    "subtitle": "الرسالة إلى نموذج التخطيط، ومعايير رفض خطته"
+  }
+]

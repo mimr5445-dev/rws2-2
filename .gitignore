@@ -1,0 +1,17 @@
+node_modules/
+.next/
+.rakan-qa/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+*.p12
+*.jks
+*.keystore
+*.apk.idsig
+android/build/
+.DS_Store
+playwright-report/
+test-results/
+# ACOS — سجل محلي غير متتبَّع (السجل المصدر ليس في Git)
+acos/state/
