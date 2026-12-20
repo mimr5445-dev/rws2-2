@@ -112,6 +112,7 @@ fun HubScreen(
     onOpenStudio: (studioId: String, projectId: String?, presetId: String?) -> Unit,
     onOpenConstitution: (ConstitutionTab) -> Unit,
     onOpenReleases: () -> Unit,
+    onOpenBedroomFilm: () -> Unit = {},
 ) {
     val bundle = catalogRepo.bundle
     val context = LocalContext.current
@@ -372,6 +373,96 @@ fun HubScreen(
                             onOpenStudio = { onOpenStudio("cinematic", null, bundle.presets.firstOrNull()?.id) },
                             onOpenConstitution = { onOpenConstitution(ConstitutionTab.CHAPTERS) },
                         )
+                    }
+
+                    // Featured 5-Minute Giant Bedroom Miniature War Film Card
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable(onClick = onOpenBedroomFilm)
+                                .testTag("hub_open_bedroom_film_card"),
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceElevated,
+                            border = BorderStroke(1.2.dp, AmberBorder),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFF281216),
+                                                Color(0xFF151924),
+                                                Color(0xFF0E223A),
+                                            ),
+                                        ),
+                                    )
+                                    .padding(16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AmberDim),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocalMovies,
+                                            contentDescription = "فيلم حرب غرفة النوم العملاقة",
+                                            tint = AmberPrimary,
+                                            modifier = Modifier.size(30.dp),
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            StatusPillBadge(
+                                                text = "إنتاج جديد · 05:00",
+                                                tint = AmberPrimary,
+                                                containerColor = AmberDim,
+                                            )
+                                            StatusPillBadge(
+                                                text = "7,200 إطار",
+                                                tint = CyanBright,
+                                                containerColor = CyanSurface,
+                                            )
+                                        }
+                                        Text(
+                                            text = "فيلم حرب غرفة النوم العملاقة",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PaperText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "الفريق الأحمر × الأزرق (10 سم) · 24 لقطة · صوت وتصدير MP4",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PaperSoft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "تشغيل الفيلم",
+                                        tint = AmberPrimary,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // 2x2 KPI Stats Grid

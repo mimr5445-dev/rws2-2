@@ -134,6 +134,7 @@ class ClothPhysicsSolver {
         rigCfg: SmartRigConfig?,
         frameTime: Float,
         frameDt: Float,
+        weatherField: WeatherFieldState? = null,
     ): CharacterRigPose {
         val cfg = rigCfg ?: SmartRigConfig()
         val secW = cfg.secondaryPhysicsWeight.coerceIn(0f, 1.5f)
@@ -217,26 +218,55 @@ class ClothPhysicsSolver {
         st.smoothTurnVel += (rawTurnVel - st.smoothTurnVel) * velAlpha
         st.turnAccel += (rawTurnAccel - st.turnAccel) * (velAlpha * 0.65f)
 
-        // 2. Ambient Environment + Weather Wind Field (turbulent multi-frequency gusts)
+        // 2. Unified World Wind Field (shared with rain/snow/fog particles so everything blows together!)
         val envBaseWind = when (scenario.environment) {
-            "theater_stage" -> 0.25f
+            "theater_stage" -> 0.35f
             "mountain_fort" -> 1.15f
             "airport_terminal" -> 0.95f
             "desert_highway" -> 0.85f
             else -> 0.55f
         }
-        val weatherWind = when (scenario.weather) {
-            "dust_storm" -> 2.15f
-            "rain" -> 1.35f
-            "snow" -> 1.10f
-            "fog" -> 0.45f
-            else -> 0.75f
+        val weatherId = weatherField?.weatherId ?: scenario.weather
+        val weatherWind = when (weatherId) {
+            "dust", "dust_storm" -> 2.15f
+            "rain" -> 1.45f
+            "snow" -> 1.12f
+            "fog" -> 0.48f
+            else -> 0.72f
         }
-        val windScale = envBaseWind * weatherWind * userWind
-        val windTime = frameTime * (1.7f + windScale * 0.9f) + seedPhase
-        val gustEnvelope = 0.55f + 0.45f * sin(windTime * 0.62f) * cos(windTime * 0.29f + 1.1f)
-        val windPitchForce = windScale * gustEnvelope * (14f + sin(windTime * 2.1f) * 6f)
-        val windSwayForce = windScale * (0.6f + 0.4f * gustEnvelope) * (sin(windTime * 1.45f) * 14f + cos(windTime * 2.9f) * 5f)
+        val wetness = (weatherField?.wetness ?: 0f).coerceIn(0f, 1f)
+        val snowLoad = (weatherField?.snowCover ?: 0f).coerceIn(0f, 1f)
+        val useUnifiedWind = weatherField != null && weatherField.physicalInteraction && weatherField.active
+
+        val windScale: Float
+        val gustEnvelope: Float
+        val windPitchForce: Float
+        val windSwayForce: Float
+        val windTime: Float
+
+        if (useUnifiedWind) {
+            val wf = weatherField!!
+            // Project world wind (wx, wz) onto character's local frame (fwd, right)
+            val localWindFwd = wf.windX * fwdX + wf.windZ * fwdZ
+            val localWindLat = wf.windX * rightX + wf.windZ * rightZ
+            windScale = (hypot(wf.windX, wf.windZ) * 0.55f * (0.45f + userWind * 0.85f)).coerceIn(0f, 3.2f)
+            gustEnvelope = wf.gust.coerceIn(0.2f, 1.4f)
+            windTime = frameTime * (2.2f + windScale * 1.1f) + seedPhase
+            // Headwind (negative localWindFwd) blows cloak & scarf straight BACK (+pitch)!
+            // Tailwind (positive localWindFwd) slightly lifts/tucks fabric FORWARD (-pitch)
+            val basePitchPush = (-localWindFwd * 8.6f + wf.windSpeed * 5.2f) * (0.42f + userWind * 0.72f)
+            val rainFlutter = if (wetness > 0.1f) sin(windTime * 4.8f + seedPhase) * wetness * 4.2f else 0f
+            windPitchForce = basePitchPush + sin(windTime * 2.3f) * windScale * 4.8f + rainFlutter
+            // Crosswind pushes cloak, scarf & hair sideways in the EXACT same direction as particles!
+            windSwayForce = (localWindLat * 9.8f) * (0.42f + userWind * 0.72f) +
+                (sin(windTime * 1.65f) * 5.5f + cos(windTime * 3.1f) * 2.4f) * windScale * 0.65f
+        } else {
+            windScale = envBaseWind * weatherWind * userWind
+            windTime = frameTime * (1.7f + windScale * 0.9f) + seedPhase
+            gustEnvelope = 0.55f + 0.45f * sin(windTime * 0.62f) * cos(windTime * 0.29f + 1.1f)
+            windPitchForce = windScale * gustEnvelope * (14f + sin(windTime * 2.1f) * 6f)
+            windSwayForce = windScale * (0.6f + 0.4f * gustEnvelope) * (sin(windTime * 1.45f) * 14f + cos(windTime * 2.9f) * 5f)
+        }
 
         // 3. Speed-driven aerodynamic vortex shedding (traveling wave ripple down each chain)
         val absSpeed = abs(st.smoothForwardSpeed) + abs(st.smoothLateralSpeed) * 0.65f
@@ -258,13 +288,15 @@ class ClothPhysicsSolver {
         val subSteps = if (dtTotal > 0.024f) 3 else 2
         val dt = dtTotal / subSteps
 
-        // Spring constants derived from user's Stiffness (weight) & Damping (bounciness)
-        val cloakKBase = 48f + stiff * 115f
-        val cloakDBase = 2.6f + damp * 11.5f
-        val scarfKBase = 68f + stiff * 130f
-        val scarfDBase = 2.0f + damp * 9.0f
+        // Spring constants derived from user's Stiffness (weight) & Damping (bounciness),
+        // modulated slightly by physical rain wetness (heavier damp cloth) & snow load
+        val wetWeight = 1f + wetness * 0.24f + snowLoad * 0.16f
+        val cloakKBase = (48f + stiff * 115f) / (1f + wetness * 0.12f)
+        val cloakDBase = (2.6f + damp * 11.5f) * wetWeight
+        val scarfKBase = (68f + stiff * 130f) / (1f + wetness * 0.10f)
+        val scarfDBase = (2.0f + damp * 9.0f) * wetWeight
         val hairKBase = 88f + stiff * 140f
-        val hairDBase = 3.0f + damp * 10.5f
+        val hairDBase = (3.0f + damp * 10.5f) * (1f + wetness * 0.18f)
 
         for (step in 0 until subSteps) {
             // --- Cloak 3-Segment Coupled Chain ---

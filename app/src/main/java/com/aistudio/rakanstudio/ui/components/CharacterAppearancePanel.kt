@@ -110,6 +110,8 @@ fun CharacterAppearancePanel(
         val skinHex = app.skinColor ?: AppearanceCatalog.intToHex(charSpec?.skin ?: 0xC8966E)
         val hairHex = app.hairColor ?: AppearanceCatalog.intToHex(charSpec?.hair ?: 0x1A1512)
         val accentHex = app.accentColor ?: AppearanceCatalog.intToHex(charSpec?.accent ?: 0xFFB000)
+        val cloakHex = app.cloakColor ?: accentHex
+        val cloakEnabledHero = app.cloak ?: (charSpec?.cloak == true)
         val objectHex = if (selected.kind == "vehicle") {
             app.vehicleColor ?: "#385F94"
         } else {
@@ -140,10 +142,13 @@ fun CharacterAppearancePanel(
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (isCharacter) {
                             MiniSwatchPill(parseHexColor(jacketHex))
+                            if (cloakEnabledHero) {
+                                MiniSwatchPill(parseHexColor(cloakHex), highlight = true)
+                            }
                             MiniSwatchPill(parseHexColor(pantsHex))
                             MiniSwatchPill(parseHexColor(skinHex))
                             MiniSwatchPill(parseHexColor(hairHex))
-                            MiniSwatchPill(parseHexColor(accentHex), highlight = true)
+                            MiniSwatchPill(parseHexColor(accentHex), highlight = !cloakEnabledHero)
                         } else {
                             MiniSwatchPill(parseHexColor(objectHex), highlight = true)
                             StatusPillBadge(
@@ -248,6 +253,7 @@ fun CharacterAppearancePanel(
 
             val activeHex = when (activePart) {
                 CharacterPart.JACKET -> jacketHex
+                CharacterPart.CLOAK -> cloakHex
                 CharacterPart.PANTS -> pantsHex
                 CharacterPart.SKIN -> skinHex
                 CharacterPart.HAIR -> hairHex
@@ -258,6 +264,7 @@ fun CharacterAppearancePanel(
                 viewModel.updateCastAppearance(selected.id) { cur ->
                     when (activePart) {
                         CharacterPart.JACKET -> cur.copy(jacketColor = hex, outfitPreset = null)
+                        CharacterPart.CLOAK -> cur.copy(cloakColor = hex, cloak = true, outfitPreset = null)
                         CharacterPart.PANTS -> cur.copy(pantsColor = hex, outfitPreset = null)
                         CharacterPart.SKIN -> cur.copy(skinColor = hex)
                         CharacterPart.HAIR -> cur.copy(hairColor = hex)
@@ -312,6 +319,7 @@ fun CharacterAppearancePanel(
                 CharacterPart.entries.forEach { part ->
                     val partHex = when (part) {
                         CharacterPart.JACKET -> jacketHex
+                        CharacterPart.CLOAK -> cloakHex
                         CharacterPart.PANTS -> pantsHex
                         CharacterPart.SKIN -> skinHex
                         CharacterPart.HAIR -> hairHex
@@ -365,6 +373,149 @@ fun CharacterAppearancePanel(
                     label = activePart.label,
                     onChangeHex = { applyPartColor(it) },
                 )
+            }
+
+            HorizontalDivider(color = BorderWarm)
+
+            // 4b. Independent Interactive Garment & Cloak Material Finish Editor
+            val jFinish = GarmentFinishCatalog.byId(app.jacketFinish)
+            val cFinish = GarmentFinishCatalog.byId(app.cloakFinish)
+            val garmentGloss = (1f - (app.garmentRoughness ?: jFinish.roughness)).coerceIn(0f, 0.92f)
+            val cloakGloss = (1f - (app.cloakRoughness ?: cFinish.roughness)).coerceIn(0f, 0.92f)
+            val cloakGlow = (app.cloakEmissive ?: cFinish.emissiveBoost).coerceIn(0f, 1f)
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("garment_material_card"),
+                shape = RoundedCornerShape(16.dp),
+                color = SurfaceElevated,
+                border = BorderStroke(1.dp, BorderWarmStrong),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        SectionLabel(
+                            text = "خامات الملابس والعباءة التفاعلية",
+                            icon = Icons.Outlined.Checkroom,
+                            tint = AccentPurple,
+                        )
+                        StatusPillBadge(
+                            text = "معاينة فورية",
+                            tint = AccentEmerald,
+                            containerColor = AccentEmeraldBg,
+                        )
+                    }
+
+                    // Jacket / Clothing Finish
+                    Text(
+                        text = "خامة المعطف والملابس",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = PaperText,
+                    )
+                    GarmentFinishStrip(
+                        selectedId = jFinish.id,
+                        swatchColor = parseHexColor(jacketHex),
+                        accentColor = AmberPrimary,
+                        activeContainer = AmberDim.copy(alpha = 0.72f),
+                        tagPrefix = "jacket_finish",
+                        onSelect = { spec ->
+                            viewModel.updateCastAppearance(selected.id) { cur ->
+                                cur.copy(
+                                    jacketFinish = spec.id,
+                                    garmentRoughness = spec.roughness,
+                                )
+                            }
+                        },
+                    )
+                    AppearanceSliderRow(
+                        label = "لمعان ونعومة الملابس",
+                        valueText = "${((garmentGloss / 0.92f) * 100).toInt()}%",
+                        value = garmentGloss,
+                        range = 0f..0.92f,
+                        accent = AmberPrimary,
+                        onValueChange = { gloss ->
+                            viewModel.updateCastAppearance(selected.id) { cur ->
+                                cur.copy(garmentRoughness = (1f - gloss).coerceIn(0.08f, 1f))
+                            }
+                        },
+                    )
+
+                    HorizontalDivider(color = BorderWarm)
+
+                    // Cloak Finish
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "خامة العباءة ولونها",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = PaperText,
+                        )
+                        if (!cloakEnabledHero) {
+                            Text(
+                                text = "تُفعَّل تلقائيًا عند الاختيار",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanBright,
+                            )
+                        }
+                    }
+                    GarmentFinishStrip(
+                        selectedId = cFinish.id,
+                        swatchColor = parseHexColor(cloakHex),
+                        accentColor = CyanBright,
+                        activeContainer = CyanSurface,
+                        tagPrefix = "cloak_finish",
+                        onSelect = { spec ->
+                            viewModel.updateCastAppearance(selected.id) { cur ->
+                                cur.copy(
+                                    cloak = true,
+                                    cloakFinish = spec.id,
+                                    cloakRoughness = spec.roughness,
+                                    cloakEmissive = spec.emissiveBoost,
+                                )
+                            }
+                        },
+                    )
+                    AppearanceSliderRow(
+                        label = "لمعان ونعومة العباءة",
+                        valueText = "${((cloakGloss / 0.92f) * 100).toInt()}%",
+                        value = cloakGloss,
+                        range = 0f..0.92f,
+                        accent = CyanBright,
+                        onValueChange = { gloss ->
+                            viewModel.updateCastAppearance(selected.id) { cur ->
+                                cur.copy(
+                                    cloak = true,
+                                    cloakRoughness = (1f - gloss).coerceIn(0.08f, 1f),
+                                )
+                            }
+                        },
+                    )
+                    AppearanceSliderRow(
+                        label = "توهج العباءة",
+                        valueText = "${(cloakGlow * 100).toInt()}%",
+                        value = cloakGlow,
+                        range = 0f..1f,
+                        accent = AccentPurple,
+                        onValueChange = { glow ->
+                            viewModel.updateCastAppearance(selected.id) { cur ->
+                                cur.copy(
+                                    cloak = true,
+                                    cloakEmissive = glow,
+                                )
+                            }
+                        },
+                    )
+                }
             }
 
             HorizontalDivider(color = BorderWarm)
@@ -809,6 +960,71 @@ private fun AppearanceSliderRow(
                 inactiveTrackColor = SurfaceElevated,
             ),
         )
+    }
+}
+
+@Composable
+private fun GarmentFinishStrip(
+    selectedId: String,
+    swatchColor: Color,
+    accentColor: Color,
+    activeContainer: Color,
+    tagPrefix: String,
+    onSelect: (GarmentFinishSpec) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        GarmentFinishCatalog.finishes.forEach { spec ->
+            val active = spec.id == selectedId
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelect(spec) }
+                    .testTag("${tagPrefix}_${spec.id}"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (active) activeContainer else ObsidianNight,
+                border = BorderStroke(1.dp, if (active) accentColor else BorderWarm),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(
+                                width = if (active) 2.dp else 1.dp,
+                                color = if (active) accentColor else BorderWarmStrong,
+                                shape = CircleShape,
+                            ),
+                    )
+                    Column {
+                        Text(
+                            text = spec.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            ),
+                            color = if (active) accentColor else PaperText,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = spec.subtitle,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MistMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

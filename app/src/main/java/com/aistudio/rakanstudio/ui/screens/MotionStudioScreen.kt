@@ -85,6 +85,7 @@ fun MotionStudioScreen(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "drawer_height",
     )
+    var showVideoExport by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -171,6 +172,18 @@ fun MotionStudioScreen(
                         containerColor = AccentEmeraldBg,
                         borderColor = AccentEmerald.copy(alpha = 0.4f),
                         onClick = { viewModel.validateCurrentScenario() },
+                    )
+                    HudSquareIconButton(
+                        icon = Icons.Outlined.MovieCreation,
+                        contentDescription = "تصدير الفيديو MP4",
+                        tint = AmberPrimary,
+                        containerColor = AmberDim,
+                        borderColor = AmberBorder,
+                        onClick = {
+                            viewModel.pause()
+                            showVideoExport = true
+                        },
+                        modifier = Modifier.testTag("studio_export_video_button"),
                     )
                     HudSquareIconButton(
                         icon = Icons.Filled.FiberManualRecord,
@@ -715,6 +728,14 @@ fun MotionStudioScreen(
                     }
                 }
             }
+        }
+
+        if (showVideoExport) {
+            VideoExportDialog(
+                viewModel = viewModel,
+                state = state,
+                onDismiss = { showVideoExport = false },
+            )
         }
     }
 }

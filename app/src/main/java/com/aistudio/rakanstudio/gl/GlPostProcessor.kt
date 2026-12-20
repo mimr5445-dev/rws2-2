@@ -49,6 +49,8 @@ class GlPostProcessor {
     private var cTemp = 0; private var cTint = 0; private var cLutMode = 0
     private var cVignette = 0; private var cGrain = 0; private var cTime = 0
     private var cUseAces = 0
+    private var cSunUv = 0; private var cSunColor = 0; private var cSunVis = 0
+    private var cGodRayStrength = 0; private var cGlareStrength = 0; private var cAspect = 0
 
     private val quadBuf: FloatBuffer = ByteBuffer
         .allocateDirect(4 * 4 * 4)
@@ -127,6 +129,12 @@ class GlPostProcessor {
             uniform float uGrain;
             uniform float uTime;
             uniform float uUseAces;
+            uniform vec2 uSunUv;
+            uniform vec3 uSunColor;
+            uniform float uSunVis;
+            uniform float uGodRayStrength;
+            uniform float uGlareStrength;
+            uniform float uAspect;
             varying vec2 vUv;
 
             vec3 acesFilm(vec3 x) {
@@ -168,6 +176,53 @@ class GlPostProcessor {
                 if (uBloomStrength > 0.005) {
                     vec3 bloom = texture2D(uBloomTex, vUv).rgb;
                     col += bloom * uBloomStrength;
+                }
+
+                // Screen-space Radial Volumetric God Rays (6-tap lightweight march toward sun/key light)
+                if (uSunVis > 0.01 && (uGodRayStrength > 0.005 || uGlareStrength > 0.005)) {
+                    vec2 toSun = uSunUv - vUv;
+                    vec2 asp = vec2(uAspect, 1.0);
+                    float sunDist = length(toSun * asp);
+
+                    if (uGodRayStrength > 0.005) {
+                        vec2 deltaUv = toSun * (0.62 / 6.0);
+                        vec2 sampleUv = vUv;
+                        float decay = 1.0;
+                        float rayAccum = 0.0;
+                        for (int i = 0; i < 6; i++) {
+                            sampleUv += deltaUv;
+                            vec2 clamped = clamp(sampleUv, vec2(0.001), vec2(0.999));
+                            vec3 sCol = texture2D(uSceneTex, clamped).rgb;
+                            float sLum = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
+                            rayAccum += smoothstep(0.32, 0.98, sLum) * decay;
+                            decay *= 0.80;
+                        }
+                        float radialMask = exp(-sunDist * 1.15);
+                        col += uSunColor * (rayAccum * 0.145 * radialMask * uGodRayStrength * uSunVis);
+                    }
+
+                    // Interactive Sun Glare: soft corona halo + core glow + anamorphic horizontal streak + subtle ghosts
+                    if (uGlareStrength > 0.005) {
+                        float core = exp(-sunDist * sunDist * 68.0) * 0.85;
+                        float halo = exp(-sunDist * 3.1) * 0.34;
+                        float anamorphicX = exp(-abs(toSun.x) * 2.2) * exp(-abs(toSun.y) * 24.0) * 0.42;
+                        float anamorphicThin = exp(-abs(toSun.x) * 1.15) * exp(-abs(toSun.y) * 62.0) * 0.28;
+
+                        // Two delicate mirrored chromatic ghost rings opposite the sun across frame center
+                        vec2 ghostAxis = vec2(0.5) - uSunUv;
+                        vec2 g1Pos = uSunUv + ghostAxis * 1.28;
+                        vec2 g2Pos = uSunUv + ghostAxis * 1.72;
+                        float dG1 = length((vUv - g1Pos) * asp);
+                        float dG2 = length((vUv - g2Pos) * asp);
+                        float ghost1 = smoothstep(0.095, 0.055, dG1) * smoothstep(0.025, 0.055, dG1) * 0.24;
+                        float ghost2 = exp(-dG2 * dG2 * 95.0) * 0.22;
+
+                        vec3 glareCol = uSunColor * (core + halo + anamorphicX)
+                            + mix(uSunColor, vec3(0.42, 0.84, 1.0), 0.45) * anamorphicThin
+                            + mix(uSunColor, vec3(0.35, 0.88, 1.0), 0.55) * ghost1
+                            + mix(uSunColor, vec3(1.0, 0.65, 0.30), 0.35) * ghost2;
+                        col += glareCol * (uGlareStrength * uSunVis);
+                    }
                 }
 
                 // Exposure
@@ -263,6 +318,12 @@ class GlPostProcessor {
         cGrain = GLES20.glGetUniformLocation(compProg, "uGrain")
         cTime = GLES20.glGetUniformLocation(compProg, "uTime")
         cUseAces = GLES20.glGetUniformLocation(compProg, "uUseAces")
+        cSunUv = GLES20.glGetUniformLocation(compProg, "uSunUv")
+        cSunColor = GLES20.glGetUniformLocation(compProg, "uSunColor")
+        cSunVis = GLES20.glGetUniformLocation(compProg, "uSunVis")
+        cGodRayStrength = GLES20.glGetUniformLocation(compProg, "uGodRayStrength")
+        cGlareStrength = GLES20.glGetUniformLocation(compProg, "uGlareStrength")
+        cAspect = GLES20.glGetUniformLocation(compProg, "uAspect")
     }
 
     fun ensureSize(width: Int, height: Int): Boolean {
@@ -323,6 +384,14 @@ class GlPostProcessor {
         focusUvX: Float,
         focusUvY: Float,
         time: Float,
+        sunUvX: Float = 0.5f,
+        sunUvY: Float = 0.8f,
+        sunVis: Float = 0f,
+        sunR: Float = 1.0f,
+        sunG: Float = 0.88f,
+        sunB: Float = 0.65f,
+        godRayStrength: Float = 0f,
+        glareStrength: Float = 0f,
     ) {
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -395,6 +464,12 @@ class GlPostProcessor {
         GLES20.glUniform1f(cGrain, if (post.grain) post.grainAmount.coerceIn(0f, 0.16f) else 0f)
         GLES20.glUniform1f(cTime, time % 100f)
         GLES20.glUniform1f(cUseAces, if (post.toneMapping == "none") 0f else 1f)
+        GLES20.glUniform2f(cSunUv, sunUvX, sunUvY)
+        GLES20.glUniform3f(cSunColor, sunR, sunG, sunB)
+        GLES20.glUniform1f(cSunVis, sunVis.coerceIn(0f, 1f))
+        GLES20.glUniform1f(cGodRayStrength, godRayStrength.coerceIn(0f, 1.5f))
+        GLES20.glUniform1f(cGlareStrength, glareStrength.coerceIn(0f, 1.5f))
+        GLES20.glUniform1f(cAspect, (curW.toFloat() / curH.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 3.0f))
 
         drawQuad(cPos, cUv)
 

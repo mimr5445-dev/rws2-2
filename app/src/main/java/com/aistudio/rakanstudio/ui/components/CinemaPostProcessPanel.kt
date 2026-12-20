@@ -219,6 +219,107 @@ fun CinemaPostProcessPanel(
             }
         }
 
+        // 2b. Volumetric Lighting, Interactive Sun Glare & Floating Dust Motes Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = SurfaceElevated,
+            border = BorderStroke(
+                1.dp,
+                if (post.volumetricLighting || post.sunGlareEnabled) AmberPrimary.copy(alpha = 0.72f) else BorderWarm,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EffectSwitchRow(
+                    icon = Icons.Outlined.WbSunny,
+                    title = "الإضاءة الحجمية (Volumetric)",
+                    subtitle = "أشعة ضوئية مخترقة للضباب تتفاعل مع زاوية الإضاءة",
+                    accent = AmberPrimary,
+                    checked = post.volumetricLighting,
+                    testTag = "cinema_volumetric_switch",
+                    onCheckedChange = { enabled ->
+                        viewModel.updatePostProcess { it.copy(volumetricLighting = enabled) }
+                    },
+                )
+                AnimatedVisibility(
+                    visible = post.volumetricLighting,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    CinemaSlider(
+                        label = "كثافة أشعة الضوء الحجمية",
+                        valueText = "${(post.volumetricIntensity * 100).toInt()}%",
+                        value = post.volumetricIntensity,
+                        range = 0f..1.5f,
+                        accent = AmberPrimary,
+                        testTag = "cinema_volumetric_intensity_slider",
+                        onChange = { v -> viewModel.updatePostProcess { it.copy(volumetricIntensity = v) } },
+                    )
+                }
+
+                HorizontalDivider(color = BorderWarm)
+
+                EffectSwitchRow(
+                    icon = Icons.Outlined.LightMode,
+                    title = "توهج الشمس وعدسة الكاميرا",
+                    subtitle = "هالة شمسية وخطوط ضوء تفاعلية مع دوران الكاميرا",
+                    accent = CyanBright,
+                    checked = post.sunGlareEnabled,
+                    testTag = "cinema_sun_glare_switch",
+                    onCheckedChange = { enabled ->
+                        viewModel.updatePostProcess { it.copy(sunGlareEnabled = enabled) }
+                    },
+                )
+                AnimatedVisibility(
+                    visible = post.sunGlareEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    CinemaSlider(
+                        label = "شدة توهج الشمس التفاعلي",
+                        valueText = "${(post.sunGlareIntensity * 100).toInt()}%",
+                        value = post.sunGlareIntensity,
+                        range = 0f..1.5f,
+                        accent = CyanBright,
+                        testTag = "cinema_sun_glare_intensity_slider",
+                        onChange = { v -> viewModel.updatePostProcess { it.copy(sunGlareIntensity = v) } },
+                    )
+                }
+
+                HorizontalDivider(color = BorderWarm)
+
+                EffectSwitchRow(
+                    icon = Icons.Outlined.Grain,
+                    title = "الغبار المتطاير في الضوء",
+                    subtitle = "ذرات مضيئة تسبح داخل حزم الضوء وتتفاعل مع الرياح",
+                    accent = AccentEmerald,
+                    checked = post.dustMotesEnabled,
+                    testTag = "cinema_dust_motes_switch",
+                    onCheckedChange = { enabled ->
+                        viewModel.updatePostProcess { it.copy(dustMotesEnabled = enabled) }
+                    },
+                )
+                AnimatedVisibility(
+                    visible = post.dustMotesEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    CinemaSlider(
+                        label = "كثافة الغبار المتطاير",
+                        valueText = "${(post.dustMotesDensity * 100).toInt()}%",
+                        value = post.dustMotesDensity,
+                        range = 0f..1.4f,
+                        accent = AccentEmerald,
+                        testTag = "cinema_dust_motes_density_slider",
+                        onChange = { v -> viewModel.updatePostProcess { it.copy(dustMotesDensity = v) } },
+                    )
+                }
+            }
+        }
+
         // 3. Depth of Field (DoF) Card
         Surface(
             modifier = Modifier.fillMaxWidth(),

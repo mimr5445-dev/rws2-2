@@ -22,8 +22,33 @@ data class HeadgearOption(
     val label: String,
 )
 
+data class GarmentFinishSpec(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val roughness: Float,
+    val specBoost: Float,
+    val albedoMul: Float,
+    val emissiveBoost: Float,
+)
+
+object GarmentFinishCatalog {
+    val finishes: List<GarmentFinishSpec> = listOf(
+        GarmentFinishSpec("matte", "قماش مطفي", "طبيعي هادئ", 0.80f, 0.10f, 1.00f, 0.00f),
+        GarmentFinishSpec("silk", "حرير لامع", "انسيابي ناعم", 0.24f, 0.68f, 1.06f, 0.08f),
+        GarmentFinishSpec("velvet", "مخمل فاخر", "عميق دافئ", 0.54f, 0.42f, 0.86f, 0.04f),
+        GarmentFinishSpec("leather", "جلد مصقول", "لمعة حادة", 0.34f, 0.62f, 0.92f, 0.02f),
+        GarmentFinishSpec("metal", "درع معدني", "انعكاس قوي", 0.18f, 0.92f, 1.08f, 0.06f),
+        GarmentFinishSpec("cyber", "نسيج مضيء", "طاقة نيون", 0.26f, 0.72f, 1.04f, 0.52f),
+    )
+
+    fun byId(id: String?): GarmentFinishSpec =
+        finishes.firstOrNull { it.id == id } ?: finishes.first()
+}
+
 enum class CharacterPart(val label: String) {
     JACKET("المعطف"),
+    CLOAK("العباءة"),
     PANTS("البنطال"),
     SKIN("البشرة"),
     HAIR("الشعر"),
@@ -176,8 +201,15 @@ object AppearanceCatalog {
         "#F97316", "#E5E7EB", "#15171C", "#22D3EE",
     )
 
+    val cloakSwatches: List<String> = listOf(
+        "#6B1424", "#111827", "#145345", "#1E3A8A",
+        "#4C1D95", "#9A3412", "#B45309", "#374151",
+        "#0F766E", "#BE123C", "#E2E8F0", "#0891B2",
+    )
+
     fun swatchesFor(part: CharacterPart): List<String> = when (part) {
         CharacterPart.JACKET, CharacterPart.PANTS -> garmentSwatches
+        CharacterPart.CLOAK -> cloakSwatches
         CharacterPart.SKIN -> skinSwatches
         CharacterPart.HAIR -> hairSwatches
         CharacterPart.ACCENT -> accentSwatches

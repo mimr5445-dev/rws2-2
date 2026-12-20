@@ -826,6 +826,23 @@ class StudioViewModel(
         commit(transform(_uiState.value.scenario))
     }
 
+    fun updateWeatherSettings(transform: (WeatherPhysicsSettings) -> WeatherPhysicsSettings) {
+        updateScenarioMeta { sc ->
+            val current = sc.weatherSettings ?: WeatherPhysicsSettings()
+            sc.copy(weatherSettings = transform(current))
+        }
+    }
+
+    fun applyWeatherPreset(preset: com.aistudio.rakanstudio.engine.WeatherPresetSpec) {
+        updateScenarioMeta { sc ->
+            sc.copy(
+                weather = preset.weatherId,
+                weatherSettings = preset.settings,
+            )
+        }
+        showToast("الطقس: ${preset.label}")
+    }
+
     fun addEvent(ev: MotionEvent) {
         val st = _uiState.value
         val withId = ev.copy(id = ev.id ?: "ev_${UUID.randomUUID().toString().take(8)}")

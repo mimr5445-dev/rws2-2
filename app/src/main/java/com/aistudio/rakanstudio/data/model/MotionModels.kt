@@ -29,6 +29,12 @@ data class CharacterAppearance(
     val outfitPreset: String? = null,
     val vehicleColor: String? = null,
     val propColor: String? = null,
+    val cloakColor: String? = null,
+    val jacketFinish: String? = null,
+    val cloakFinish: String? = null,
+    val cloakRoughness: Float? = null,
+    val cloakEmissive: Float? = null,
+    val garmentRoughness: Float? = null,
 )
 
 @Serializable
@@ -182,6 +188,12 @@ data class PostProcessSettings(
     val fogColor: String = "#1B2430",
     val colorCorrection: Boolean = true,
     val dofAutoFocus: Boolean = false,
+    val volumetricLighting: Boolean = true,
+    val volumetricIntensity: Float = 0.62f,
+    val sunGlareEnabled: Boolean = true,
+    val sunGlareIntensity: Float = 0.68f,
+    val dustMotesEnabled: Boolean = true,
+    val dustMotesDensity: Float = 0.65f,
 )
 
 @Serializable
@@ -386,6 +398,18 @@ data class ProjectSettings(
 )
 
 @Serializable
+data class WeatherPhysicsSettings(
+    val intensity: Float = 0.78f,
+    val windDirectionDeg: Float = 35f,
+    val windSpeed: Float = 0.68f,
+    val fogDensity: Float = 0.35f,
+    val wetnessAmount: Float = 0.70f,
+    val snowAccumulation: Float = 0.58f,
+    val physicalInteraction: Boolean = true,
+    val allowOnStage: Boolean = true,
+)
+
+@Serializable
 data class MotionScenario(
     val format: String = "rakan.motion",
     val version: Int = 5,
@@ -393,6 +417,7 @@ data class MotionScenario(
     val environment: String,
     val timeOfDay: String? = null,
     val weather: String? = null,
+    val weatherSettings: WeatherPhysicsSettings? = null,
     val duration: Float = 16f,
     val music: MusicSettings = MusicSettings(),
     val cast: List<CastMember> = emptyList(),

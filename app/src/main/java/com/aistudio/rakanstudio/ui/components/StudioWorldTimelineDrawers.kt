@@ -138,39 +138,7 @@ fun WorldDrawerContent(
             }
 
             WorldSubTab.VFX -> {
-                Text("الطقس والمؤثرات الجوية", style = MaterialTheme.typography.labelLarge, color = PaperSoft)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    bundle.weathers.forEach { (id, label) ->
-                        PillSelectButton(
-                            label = label,
-                            selected = (state.scenario.weather ?: "clear") == id,
-                            activeBg = CyanBright,
-                            activeFg = ObsidianNight,
-                            onClick = { viewModel.updateScenarioMeta { it.copy(weather = id) } },
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillSelectButton(
-                        label = if (state.showVfxOverlay) "المؤثرات: ظاهرة" else "المؤثرات: مخفية",
-                        selected = state.showVfxOverlay,
-                        activeBg = AccentPurple,
-                        activeFg = PaperText,
-                        modifier = Modifier.weight(1f),
-                        onClick = { viewModel.toggleVfxOverlay() },
-                    )
-                    PillSelectButton(
-                        label = if (state.showFireOverlay) "الإطلاق: ظاهر" else "الإطلاق: مخفي",
-                        selected = state.showFireOverlay,
-                        activeBg = AccentCoral,
-                        activeFg = PaperText,
-                        modifier = Modifier.weight(1f),
-                        onClick = { viewModel.toggleFireOverlay() },
-                    )
-                }
+                WeatherControlsPanel(viewModel = viewModel, state = state)
             }
 
             WorldSubTab.AUDIO -> {

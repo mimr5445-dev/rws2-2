@@ -16,6 +16,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.aistudio.rakanstudio.ui.screens.BedroomFilmScreen
 import com.aistudio.rakanstudio.ui.screens.ConstitutionScreen
 import com.aistudio.rakanstudio.ui.screens.HubScreen
 import com.aistudio.rakanstudio.ui.screens.MotionStudioScreen
@@ -41,6 +42,9 @@ data class ConstitutionRoute(val initialTab: String = "CHAPTERS")
 
 @Serializable
 object ReleasesRoute
+
+@Serializable
+object BedroomFilmRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +72,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenConstitution = { tab -> navController.navigate(ConstitutionRoute(tab.name)) },
                                 onOpenReleases = { navController.navigate(ReleasesRoute) },
+                                onOpenBedroomFilm = { navController.navigate(BedroomFilmRoute) },
                             )
                         }
 
@@ -121,6 +126,12 @@ class MainActivity : ComponentActivity() {
                             ReleasesScreen(
                                 versionName = BuildConfig.VERSION_NAME,
                                 versionCode = BuildConfig.VERSION_CODE,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable<BedroomFilmRoute> {
+                            BedroomFilmScreen(
                                 onBack = { navController.popBackStack() },
                             )
                         }

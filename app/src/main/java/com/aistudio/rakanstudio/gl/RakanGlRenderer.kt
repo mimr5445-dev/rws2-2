@@ -16,12 +16,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 import com.aistudio.rakanstudio.data.model.ColorGradeSettings
+import com.aistudio.rakanstudio.data.model.GarmentFinishCatalog
 import com.aistudio.rakanstudio.data.model.PostProcessSettings
 import com.aistudio.rakanstudio.data.model.StageLightingRig
 import com.aistudio.rakanstudio.engine.CharacterRigPose
 import com.aistudio.rakanstudio.engine.ClothPhysicsSolver
 import com.aistudio.rakanstudio.engine.DominoMotionEngine
+import com.aistudio.rakanstudio.engine.DynamicWeatherEngine
 import com.aistudio.rakanstudio.engine.StageSurfacePhysics
+import com.aistudio.rakanstudio.engine.VolumetricAtmosphereEngine
+import com.aistudio.rakanstudio.engine.WeatherFieldState
 import kotlin.math.acos
 import kotlin.math.sqrt
 
@@ -49,6 +53,9 @@ class RakanGlRenderer(
 
     @Volatile
     var snapshot: GlSceneSnapshot? = null
+
+    @Volatile
+    var fixedFrameDtOverride: Float? = null
 
     private var program = 0
     private var aPos = 0
@@ -124,9 +131,14 @@ class RakanGlRenderer(
     private var curCamX = 0f
     private var curCamY = 6f
     private var curCamZ = 16f
+    private var curLookX = 0f
+    private var curLookY = 1.2f
+    private var curLookZ = 0f
 
     private val postProcessor = GlPostProcessor()
     private val clothSolver = ClothPhysicsSolver()
+    private val weatherEngine = DynamicWeatherEngine()
+    private val volumetricEngine = VolumetricAtmosphereEngine()
     private var lastFrameNano = 0L
     private val projPt = FloatArray(4)
     private val projOut = FloatArray(4)
@@ -233,7 +245,8 @@ class RakanGlRenderer(
     override fun onDrawFrame(gl: GL10?) {
         val snap = snapshot ?: return
         val nowNano = System.nanoTime()
-        val frameDt = if (lastFrameNano == 0L) 0.016f else ((nowNano - lastFrameNano) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
+        val fixedDt = fixedFrameDtOverride
+        val frameDt = fixedDt ?: if (lastFrameNano == 0L) 0.016f else ((nowNano - lastFrameNano) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
         lastFrameNano = nowNano
         val sc = snap.scenario
         val frame = snap.frame
@@ -252,7 +265,8 @@ class RakanGlRenderer(
         val post = frame.activeShot?.postProcessing ?: PostProcessSettings()
         val grade = frame.activeShot?.colorGrading ?: ColorGradeSettings()
         val wantsPost = post.bloom || post.dof || post.vignette || post.grain ||
-            post.colorCorrection || grade.lut != "none" || post.toneMapping != "none"
+            post.colorCorrection || grade.lut != "none" || post.toneMapping != "none" ||
+            post.volumetricLighting || post.sunGlareEnabled
         val useFbo = wantsPost && postProcessor.ensureSize(viewW, viewH)
 
         if (useFbo) {
@@ -265,7 +279,16 @@ class RakanGlRenderer(
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-        GLES20.glClearColor(bgR, bgG, bgB, 1f)
+        val sortedActors = frame.actors.values.toList()
+        val weatherId = sc.weather ?: catalogRepo.bundle.environments[sc.environment]?.weather ?: "clear"
+        val weatherField = weatherEngine.step(sc, weatherId, sc.weatherSettings, sortedActors, frame.time, frameDt)
+        val clearFogMix = if (weatherField.active) (weatherField.fogDensityAdd * 9.5f).coerceIn(0f, 0.72f) else 0f
+        val flash = weatherField.lightningFlash
+        val clearR = (bgR * (1f - clearFogMix) + weatherField.fogR * clearFogMix + flash * 0.55f).coerceIn(0f, 1f)
+        val clearG = (bgG * (1f - clearFogMix) + weatherField.fogG * clearFogMix + flash * 0.62f).coerceIn(0f, 1f)
+        val clearB = (bgB * (1f - clearFogMix) + weatherField.fogB * clearFogMix + flash * 0.78f).coerceIn(0f, 1f)
+
+        GLES20.glClearColor(clearR, clearG, clearB, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         GLES20.glUseProgram(program)
 
@@ -334,16 +357,18 @@ class RakanGlRenderer(
         val keyRgb = rig?.keyColorHex?.let { parseRgb(it) } ?: defaultKeyRgb
         val backRgb = rig?.backColorHex?.let { parseRgb(it) } ?: Triple(0.28f, 0.82f, 0.95f)
 
+        val effAmbScale = (ambScale * weatherField.ambientDim + flash * 0.9f).coerceIn(0.08f, 2.5f)
+        val effFogDensity = (fogD + weatherField.fogDensityAdd).coerceIn(0.005f, 0.12f)
         GLES20.glUniform3f(uLightColor, keyRgb.first, keyRgb.second, keyRgb.third)
         GLES20.glUniform3f(uBackColor, backRgb.first, backRgb.second, backRgb.third)
         GLES20.glUniform3f(
             uAmbientColor,
-            (defaultAmbRgb.first * ambScale).coerceIn(0.04f, 1.2f),
-            (defaultAmbRgb.second * ambScale).coerceIn(0.04f, 1.2f),
-            (defaultAmbRgb.third * ambScale).coerceIn(0.04f, 1.2f),
+            (defaultAmbRgb.first * effAmbScale + flash * 0.25f).coerceIn(0.04f, 1.3f),
+            (defaultAmbRgb.second * effAmbScale + flash * 0.28f).coerceIn(0.04f, 1.3f),
+            (defaultAmbRgb.third * effAmbScale + flash * 0.36f).coerceIn(0.04f, 1.3f),
         )
-        GLES20.glUniform1f(uFogDensity, fogD)
-        GLES20.glUniform3f(uFogColor, bgR, bgG, bgB)
+        GLES20.glUniform1f(uFogDensity, effFogDensity)
+        GLES20.glUniform3f(uFogColor, clearR, clearG, clearB)
         GLES20.glUniform3f(uCamPos, curCamX, curCamY, curCamZ)
 
         // 1. Environment Geometry (Theater Stage, City Block, Desert, Coastal, Mountain, Historic)
@@ -360,7 +385,6 @@ class RakanGlRenderer(
         }
 
         // 4. Depth-rendered 3D Actors (Characters, Vehicles, Props)
-        val sortedActors = frame.actors.values.toList()
         for (act in sortedActors) {
             if (act.member.visible == false) continue
             val isSelected = act.member.id == snap.selectedCastId
@@ -377,7 +401,7 @@ class RakanGlRenderer(
             }
 
             when (act.member.kind) {
-                "character" -> drawCharacter3D(sc, act, s, frame.time, frameDt, snap.showRigOverlay, isSelected)
+                "character" -> drawCharacter3D(sc, act, s, frame.time, frameDt, snap.showRigOverlay, isSelected, weatherField)
                 "vehicle" -> drawVehicle3D(act, s, frame.time)
                 else -> drawProp3D(act, s, frame.time)
             }
@@ -419,27 +443,33 @@ class RakanGlRenderer(
             }
         }
 
-        // 7. 3D Weather Streaks (Rain / Snow)
-        val weather = sc.weather ?: catalogRepo.bundle.environments[sc.environment]?.weather ?: "clear"
-        if (sc.environment != "theater_stage") {
-            if (weather == "rain") {
-                for (i in 0 until 32) {
-                    val rx = ((i * 7.3f) % 24f) - 12f
-                    val rz = ((i * 11.1f) % 24f) - 12f
-                    val ry = (12f - ((frame.time * 14f + i * 2.1f) % 12f))
-                    drawMesh(GlMeshes.cylinder, rx, ry, rz, 0f, 0.03f, 0.9f, 0.03f, 0.72f, 0.86f, 1f, 0.45f, 1f)
-                }
-            } else if (weather == "snow") {
-                for (i in 0 until 28) {
-                    val sx = ((i * 6.7f + sin(frame.time + i) * 1.2f) % 22f) - 11f
-                    val sz = ((i * 9.3f) % 22f) - 11f
-                    val sy = (11f - ((frame.time * 2.5f + i * 1.7f) % 11f))
-                    drawMesh(GlMeshes.sphere, sx, sy, sz, 0f, 0.14f, 0.14f, 0.14f, 0.95f, 0.97f, 1f, 0.82f, 1f)
-                }
-            }
-        }
+        // 7. Dynamic 3D Weather & Physical Collision Effects (Rain + Splashes, Snow, Parted Fog, Dust)
+        renderDynamicWeather(weatherField)
 
-        // 8. Mobile-friendly GLES2 Post-Processing Composite (Bloom, DoF, ACES, Color Grading, Vignette, Grain)
+        // 7b. Volumetric 3D Light Shafts, Glowing Sun Disc & Illuminated Floating Dust Motes
+        volumetricEngine.step(
+            enabled = post.dustMotesEnabled,
+            density = post.dustMotesDensity,
+            weatherField = weatherField,
+            keyDirX = lx,
+            keyDirY = ly,
+            keyDirZ = lz,
+            time = frame.time,
+            rawDt = frameDt,
+        )
+        renderVolumetricAtmosphere(
+            envId = sc.environment,
+            post = post,
+            weatherField = weatherField,
+            lx = lx, ly = ly, lz = lz,
+            keyRgb = keyRgb, keyInt = keyInt,
+            bx = bx, by = by, bz = bz,
+            backRgb = backRgb, backInt = backInt,
+            isNight = isNight,
+            time = frame.time,
+        )
+
+        // 8. Mobile-friendly GLES2 Post-Processing Composite (Bloom, God Rays, Sun Glare, DoF, ACES, Color Grading, Vignette, Grain)
         if (useFbo) {
             var focusUvX = 0.5f
             var focusUvY = 0.52f
@@ -461,7 +491,58 @@ class RakanGlRenderer(
                     }
                 }
             }
-            postProcessor.applyComposite(post, grade, focusUvX, focusUvY, frame.time)
+
+            // Compute camera-to-sun alignment & projected UV for interactive Sun Glare & God Rays
+            var sunUvX = 0.5f
+            var sunUvY = 0.85f
+            var sunVis = 0f
+            val useSunAnchor = (post.volumetricLighting || post.sunGlareEnabled) && keyInt > 0.05f
+            if (useSunAnchor) {
+                val fdx = curLookX - curCamX
+                val fdy = curLookY - curCamY
+                val fdz = curLookZ - curCamZ
+                val fLen = sqrt(fdx * fdx + fdy * fdy + fdz * fdz).coerceAtLeast(0.001f)
+                val dotSun = (fdx / fLen) * lx + (fdy / fLen) * ly + (fdz / fLen) * lz
+                // Smoothly fade in as camera looks toward the sun/key light direction
+                val align = ((dotSun + 0.18f) / 0.88f).coerceIn(0f, 1f)
+                projPt[0] = curCamX + lx * 68f
+                projPt[1] = curCamY + ly * 68f
+                projPt[2] = curCamZ + lz * 68f
+                projPt[3] = 1f
+                Matrix.multiplyMV(projOut, 0, vpMatrix, 0, projPt, 0)
+                if (projOut[3] > 0.01f) {
+                    val snx = projOut[0] / projOut[3]
+                    val sny = projOut[1] / projOut[3]
+                    sunUvX = (snx * 0.5f + 0.5f).coerceIn(-0.45f, 1.45f)
+                    sunUvY = (sny * 0.5f + 0.5f).coerceIn(-0.45f, 1.45f)
+                    // Soft fade near far outside frame edges
+                    val edgeDx = maxOf(0f, abs(snx) - 0.85f)
+                    val edgeDy = maxOf(0f, abs(sny) - 0.85f)
+                    val edgeFade = (1f - (edgeDx + edgeDy) * 0.65f).coerceIn(0f, 1f)
+                    val fogDamp = if (weatherField.active && weatherField.weatherId == "fog") 0.82f else 1f
+                    sunVis = (align * align * edgeFade * keyInt.coerceIn(0.25f, 1.4f) * fogDamp).coerceIn(0f, 1f)
+                }
+            }
+            val fogRayBoost = 1f + weatherField.fogDensityAdd * 9.0f
+            val godRayStrength = if (post.volumetricLighting) (post.volumetricIntensity * 0.85f * fogRayBoost).coerceIn(0f, 1.5f) else 0f
+            val glareScale = if (sc.environment == "theater_stage") 0.58f else if (isNight) 0.65f else 1.0f
+            val glareStrength = if (post.sunGlareEnabled) (post.sunGlareIntensity * glareScale).coerceIn(0f, 1.5f) else 0f
+
+            postProcessor.applyComposite(
+                post = post,
+                grade = grade,
+                focusUvX = focusUvX,
+                focusUvY = focusUvY,
+                time = frame.time,
+                sunUvX = sunUvX,
+                sunUvY = sunUvY,
+                sunVis = sunVis,
+                sunR = keyRgb.first,
+                sunG = keyRgb.second,
+                sunB = keyRgb.third,
+                godRayStrength = godRayStrength,
+                glareStrength = glareStrength,
+            )
         }
     }
 
@@ -529,6 +610,9 @@ class RakanGlRenderer(
         curCamX = lookX + (dist * cos(rPitch) * sin(rYaw)).toFloat()
         curCamY = lookY + (dist * sin(rPitch)).toFloat().coerceAtLeast(0.8f)
         curCamZ = lookZ + (dist * cos(rPitch) * cos(rYaw)).toFloat()
+        curLookX = lookX
+        curLookY = lookY
+        curLookZ = lookZ
 
         Matrix.setLookAtM(viewMatrix, 0, curCamX, curCamY, curCamZ, lookX, lookY, lookZ, upX, upY, upZ)
     }
@@ -731,13 +815,35 @@ class RakanGlRenderer(
         frameDt: Float,
         showRigOverlay: Boolean,
         isSelected: Boolean,
+        weatherField: WeatherFieldState,
     ) {
         val spec = catalogRepo.bundle.characters[act.member.asset]
         val app = act.member.appearance
         val matSpec = act.member.material?.takeIf { it != "default" }?.let { catalogRepo.bundle.materials[it] }
         val matTint = (app?.materialTintStrength ?: if (matSpec != null) 0.45f else 0f).coerceIn(0f, 1f)
         val matRgb = matSpec?.let { parseRgb(it.color) }
-        val specBoost = matSpec?.let { (it.metalness * 0.75f + (1f - it.roughness) * 0.35f).coerceIn(0f, 0.95f) } ?: 0.14f
+        val wetness = weatherField.wetness
+        val snowCover = weatherField.snowCover
+        val jFinish = GarmentFinishCatalog.byId(app?.jacketFinish)
+        val cFinish = GarmentFinishCatalog.byId(app?.cloakFinish)
+        val garmentRough = (app?.garmentRoughness ?: jFinish.roughness).coerceIn(0.08f, 1f)
+        val cloakRough = (app?.cloakRoughness ?: cFinish.roughness).coerceIn(0.08f, 1f)
+
+        val baseSpec = matSpec?.let { (it.metalness * 0.75f + (1f - it.roughness) * 0.35f).coerceIn(0f, 0.95f) } ?: 0.14f
+        val jacketSpecBase = if (app?.jacketFinish != null || app?.garmentRoughness != null) {
+            maxOf(baseSpec * 0.65f, ((1f - garmentRough) * 0.92f + jFinish.specBoost * 0.35f).coerceIn(0.05f, 1f))
+        } else {
+            baseSpec
+        }
+        val cloakSpecBase = if (app?.cloakFinish != null || app?.cloakRoughness != null) {
+            ((1f - cloakRough) * 0.95f + cFinish.specBoost * 0.38f).coerceIn(0.06f, 1f)
+        } else {
+            jacketSpecBase * 0.85f
+        }
+        // Rain makes fabric, armor, cloak, and hair glisten visibly under the Key & Rim lights
+        val specBoost = (jacketSpecBase + wetness * 0.56f).coerceIn(0f, 1.0f)
+        val cloakSpec = (cloakSpecBase + wetness * 0.52f).coerceIn(0f, 1.0f)
+        val dampMul = 1f - wetness * 0.18f
         val actorAlpha = (matSpec?.opacity ?: 1f).coerceIn(0.35f, 1f)
 
         val baseJacket = app?.jacketColor?.let { parseRgb(it) } ?: intToRgb(spec?.jacket ?: 0x2A3140)
@@ -746,12 +852,22 @@ class RakanGlRenderer(
         val baseHair = app?.hairColor?.let { parseRgb(it) } ?: intToRgb(spec?.hair ?: 0x1A1512)
         val baseAccent = app?.accentColor?.let { parseRgb(it) } ?: intToRgb(spec?.accent ?: 0xFFB000)
 
-        val (jr, jg, jb) = blendRgb(baseJacket, matRgb, matTint)
-        val (pr, pg, pb) = blendRgb(basePants, matRgb, matTint * 0.85f)
+        val (jr0, jg0, jb0) = blendRgb(baseJacket, matRgb, matTint)
+        val (pr0, pg0, pb0) = blendRgb(basePants, matRgb, matTint * 0.85f)
+        val jMul = dampMul * (if (app?.jacketFinish != null) jFinish.albedoMul else 1f)
+        val jr = (jr0 * jMul).coerceIn(0f, 1f); val jg = (jg0 * jMul).coerceIn(0f, 1f); val jb = (jb0 * jMul).coerceIn(0f, 1f)
+        val pr = (pr0 * dampMul).coerceIn(0f, 1f); val pg = (pg0 * dampMul).coerceIn(0f, 1f); val pb = (pb0 * dampMul).coerceIn(0f, 1f)
         val (sr, sg, sb) = baseSkin
-        val (hr, hg, hb) = baseHair
-        val (ar, ag, ab) = baseAccent
+        val snowRgb = Triple(0.94f, 0.97f, 1.0f)
+        val (hr, hg, hb) = blendRgb(
+            Triple(baseHair.first * dampMul, baseHair.second * dampMul, baseHair.third * dampMul),
+            snowRgb,
+            snowCover * 0.36f,
+        )
+        val (ar, ag, ab) = blendRgb(baseAccent, snowRgb, snowCover * 0.18f)
         val accentEmissive = (app?.emissiveAccent ?: 0.18f).coerceIn(0f, 1f)
+        val jacketEmissive = if (app?.jacketFinish != null) jFinish.emissiveBoost else 0f
+        val cloakEmissive = (app?.cloakEmissive ?: if (app?.cloakFinish != null) cFinish.emissiveBoost else (accentEmissive * 0.22f)).coerceIn(0f, 1f)
 
         val hScale = scale * (spec?.height ?: 1f) * (app?.heightScale ?: 1f).coerceIn(0.7f, 1.35f)
         val bScale = scale * (spec?.build ?: 1f) * (app?.buildScale ?: 1f).coerceIn(0.75f, 1.4f)
@@ -778,14 +894,27 @@ class RakanGlRenderer(
             boneOverrideTorsoLean = act.member.bones?.torsoLean,
             boneOverrideArmRaise = act.member.bones?.armRaise,
         )
+        val windPose = if (weatherField.physicalInteraction && weatherField.active && weatherField.windSpeed > 0.45f) {
+            val fRadTmp = Math.toRadians(act.facing.toDouble()).toFloat()
+            val headwind = (-(weatherField.windX * sin(fRadTmp) + weatherField.windZ * cos(fRadTmp))).coerceAtLeast(0f)
+            val hunch = ((headwind * 0.32f + weatherField.intensity * 0.4f) * 3.8f).coerceIn(0f, 9f)
+            basePose.copy(
+                spinePitch = basePose.spinePitch + hunch * 0.45f,
+                headPitch = basePose.headPitch + hunch * 0.55f,
+                blinkAmount = maxOf(basePose.blinkAmount, if (weatherField.weatherId == "dust") 0.35f else 0.14f),
+            )
+        } else {
+            basePose
+        }
         val pose = clothSolver.solve(
             actorId = act.member.id,
             scenario = sc,
             act = act,
-            basePose = basePose,
+            basePose = windPose,
             rigCfg = act.member.smartRig,
             frameTime = time,
             frameDt = frameDt,
+            weatherField = weatherField,
         )
 
         val fRad = Math.toRadians(act.facing.toDouble()).toFloat()
@@ -850,7 +979,7 @@ class RakanGlRenderer(
         applyEuler(mSpine, pose.spinePitch, pose.spineYaw, pose.spineRoll)
         val jSpine = recordJoint(mSpine, false)
         recordBone(jPelvis, jSpine, false)
-        drawPart(GlMeshes.cube, mSpine, 0f, 0f, 0f, 0.50f * bScale, spineLen, 0.31f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cube, mSpine, 0f, 0f, 0f, 0.50f * bScale, spineLen, 0.31f * bScale, jr, jg, jb, actorAlpha, jacketEmissive * 0.5f, specBoost)
 
         copyMat(mChest, mSpine)
         Matrix.translateM(mChest, 0, 0f, spineLen, 0f)
@@ -858,7 +987,7 @@ class RakanGlRenderer(
         val jChest = recordJoint(mChest, false)
         recordBone(jSpine, jChest, false)
         val chestBreath = pose.breathScale
-        drawPart(GlMeshes.cube, mChest, 0f, -0.02f * hScale, 0f, 0.60f * bScale * chestBreath, chestLen, 0.36f * bScale * chestBreath, jr, jg, jb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cube, mChest, 0f, -0.02f * hScale, 0f, 0.60f * bScale * chestBreath, chestLen, 0.36f * bScale * chestBreath, jr, jg, jb, actorAlpha, jacketEmissive * 0.55f, specBoost)
         // Collar / Scarf accent band on upper chest
         drawPart(GlMeshes.cube, mChest, 0f, chestLen - 0.11f * hScale, 0f, 0.64f * bScale * chestBreath, 0.13f * hScale, 0.39f * bScale * chestBreath, ar, ag, ab, actorAlpha, accentEmissive, specBoost + 0.2f)
 
@@ -923,6 +1052,10 @@ class RakanGlRenderer(
         val jLSh = recordJoint(mLSh, false)
         recordBone(jChest, jLSh, false)
         drawPart(GlMeshes.sphere, mLSh, 0f, 0f, 0f, 0.17f * bScale, 0.17f * bScale, 0.17f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        if (snowCover > 0.18f) {
+            val capS = (0.6f + snowCover * 0.45f)
+            drawPart(GlMeshes.sphere, mLSh, 0f, 0.08f * hScale, 0f, 0.19f * bScale * capS, 0.075f * hScale, 0.19f * bScale * capS, 0.94f, 0.97f, 1.0f, (snowCover * 0.92f).coerceIn(0f, 0.95f), 0.10f, 0.25f)
+        }
         drawPart(GlMeshes.cylinder, mLSh, 0f, -upperArmLen, 0f, 0.15f * bScale, upperArmLen, 0.15f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
 
         copyMat(mLEl, mLSh)
@@ -947,6 +1080,10 @@ class RakanGlRenderer(
         val jRSh = recordJoint(mRSh, false)
         recordBone(jChest, jRSh, false)
         drawPart(GlMeshes.sphere, mRSh, 0f, 0f, 0f, 0.17f * bScale, 0.17f * bScale, 0.17f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        if (snowCover > 0.18f) {
+            val capS = (0.6f + snowCover * 0.45f)
+            drawPart(GlMeshes.sphere, mRSh, 0f, 0.08f * hScale, 0f, 0.19f * bScale * capS, 0.075f * hScale, 0.19f * bScale * capS, 0.94f, 0.97f, 1.0f, (snowCover * 0.92f).coerceIn(0f, 0.95f), 0.10f, 0.25f)
+        }
         drawPart(GlMeshes.cylinder, mRSh, 0f, -upperArmLen, 0f, 0.15f * bScale, upperArmLen, 0.15f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
 
         copyMat(mREl, mRSh)
@@ -1034,34 +1171,39 @@ class RakanGlRenderer(
             drawPart(GlMeshes.cube, mCloak0, 0f, -0.25f * hScale, 0f, 0.48f * bScale * (1f + pose.cloakFlare * 0.18f), 0.25f * hScale, 0.06f * bScale, jr * 0.88f, jg * 0.88f, jb * 0.88f, actorAlpha, 0f, specBoost * 0.65f)
         }
 
-        // --- 7. Secondary Physics: 3-Segment Flowing Cloak Chain with Dynamic Speed Flare ---
+        // --- 7. Secondary Physics: 3-Segment Flowing Cloak Chain with Dedicated Color, Finish & Glow ---
         if (hasCloak) {
             val segLen = 0.44f * hScale
             val flareMul = 1f + pose.cloakFlare * 0.30f
-            val cR = ar * 0.72f + jr * 0.28f
-            val cG = ag * 0.72f + jg * 0.28f
-            val cB = ab * 0.72f + jb * 0.28f
+            val dedicatedCloak = app?.cloakColor?.let { parseRgb(it) }
+            val cBase = dedicatedCloak ?: Triple(ar * 0.72f + jr * 0.28f, ag * 0.72f + jg * 0.28f, ab * 0.72f + jb * 0.28f)
+            val cAlMul = dampMul * (if (app?.cloakFinish != null) cFinish.albedoMul else 1f)
+            val cTinted = Triple((cBase.first * cAlMul).coerceIn(0f, 1f), (cBase.second * cAlMul).coerceIn(0f, 1f), (cBase.third * cAlMul).coerceIn(0f, 1f))
+            val (cR, cG, cB) = blendRgb(cTinted, snowRgb, snowCover * 0.24f)
 
             copyMat(mCloak0, mChest)
             Matrix.translateM(mCloak0, 0, 0f, chestLen - 0.04f * hScale, -0.19f * bScale)
             applyEuler(mCloak0, pose.cloakPitch0, 0f, pose.cloakSway0)
             val jC0 = recordJoint(mCloak0, true)
             recordBone(jChest, jC0, true)
-            drawPart(GlMeshes.cube, mCloak0, 0f, -segLen, 0f, 0.62f * bScale * (1f + pose.cloakFlare * 0.10f), segLen, 0.07f * bScale, cR, cG, cB, actorAlpha, accentEmissive * 0.2f, specBoost * 0.65f)
+            drawPart(GlMeshes.cube, mCloak0, 0f, -segLen, 0f, 0.62f * bScale * (1f + pose.cloakFlare * 0.10f), segLen, 0.07f * bScale, cR, cG, cB, actorAlpha, cloakEmissive * 0.85f, cloakSpec)
+            if (snowCover > 0.22f) {
+                drawPart(GlMeshes.cube, mCloak0, 0f, -0.02f * hScale, -0.01f * bScale, 0.60f * bScale, 0.06f * hScale, 0.095f * bScale, 0.94f, 0.97f, 1.0f, (snowCover * 0.9f).coerceIn(0f, 0.95f), 0.10f, 0.25f)
+            }
 
             copyMat(mCloak1, mCloak0)
             Matrix.translateM(mCloak1, 0, 0f, -segLen, 0f)
             applyEuler(mCloak1, pose.cloakPitch1 - pose.cloakPitch0, 0f, pose.cloakSway1 - pose.cloakSway0)
             val jC1 = recordJoint(mCloak1, true)
             recordBone(jC0, jC1, true)
-            drawPart(GlMeshes.cube, mCloak1, 0f, -segLen, 0f, 0.70f * bScale * (1f + pose.cloakFlare * 0.20f), segLen, 0.065f * bScale, cR * 0.94f, cG * 0.94f, cB * 0.94f, actorAlpha, accentEmissive * 0.24f, specBoost * 0.6f)
+            drawPart(GlMeshes.cube, mCloak1, 0f, -segLen, 0f, 0.70f * bScale * (1f + pose.cloakFlare * 0.20f), segLen, 0.065f * bScale, cR * 0.94f, cG * 0.94f, cB * 0.94f, actorAlpha, cloakEmissive, cloakSpec * 0.94f)
 
             copyMat(mCloak2, mCloak1)
             Matrix.translateM(mCloak2, 0, 0f, -segLen, 0f)
             applyEuler(mCloak2, pose.cloakPitch2 - pose.cloakPitch1, 0f, pose.cloakSway2 - pose.cloakSway1)
             val jC2 = recordJoint(mCloak2, true)
             recordBone(jC1, jC2, true)
-            drawPart(GlMeshes.cube, mCloak2, 0f, -segLen * 0.92f, 0f, 0.78f * bScale * flareMul, segLen * 0.92f, 0.055f * bScale, cR * 0.86f, cG * 0.86f, cB * 0.86f, actorAlpha, accentEmissive * (0.28f + pose.clothSpeedResponse * 0.18f), specBoost * 0.55f)
+            drawPart(GlMeshes.cube, mCloak2, 0f, -segLen * 0.92f, 0f, 0.78f * bScale * flareMul, segLen * 0.92f, 0.055f * bScale, cR * 0.86f, cG * 0.86f, cB * 0.86f, actorAlpha, (cloakEmissive * 1.15f + pose.clothSpeedResponse * 0.10f).coerceIn(0f, 1f), cloakSpec * 0.88f)
         }
 
         // --- 8. Secondary Physics: 3-Segment Fluttering Scarf Chain ---
@@ -1284,6 +1426,226 @@ class RakanGlRenderer(
         }
         Matrix.scaleM(mBone, 0, thickness, len, thickness)
         drawMeshMat(GlMeshes.cylinder, mBone, r, g, b, a, 1f, 0f)
+    }
+
+    private fun renderDynamicWeather(wf: WeatherFieldState) {
+        if (!wf.active && weatherEngine.activeFogCount == 0) return
+        GLES20.glDepthMask(false)
+
+        // 1. Drifting translucent fog banks that physically part around characters
+        val fogCount = weatherEngine.activeFogCount
+        if (fogCount > 0) {
+            for (i in 0 until fogCount) {
+                val fx = weatherEngine.fogX[i] + weatherEngine.fogPartOffsetX[i]
+                val fy = weatherEngine.fogY[i]
+                val fz = weatherEngine.fogZ[i] + weatherEngine.fogPartOffsetZ[i]
+                val sx = weatherEngine.fogScaleX[i]
+                val sy = weatherEngine.fogScaleY[i]
+                val a = (weatherEngine.fogAlpha[i] * (0.55f + wf.intensity * 0.65f)).coerceIn(0.03f, 0.20f)
+                drawMesh(GlMeshes.sphere, fx, fy, fz, 0f, sx, sy, sx * 0.85f, wf.fogR, wf.fogG, wf.fogB, a, 0.15f, 0f)
+            }
+        }
+
+        // 2. Wind-slanted 3D rain streaks aligned along the exact velocity vector
+        val rainCount = weatherEngine.activeRainCount
+        if (rainCount > 0) {
+            val dx = wf.windX * 1.45f
+            val dz = wf.windZ * 1.45f
+            for (i in 0 until rainCount) {
+                val rx = weatherEngine.rainX[i]
+                val ry = weatherEngine.rainY[i]
+                val rz = weatherEngine.rainZ[i]
+                val len = weatherEngine.rainLen[i]
+                val spd = weatherEngine.rainSpeed[i]
+                val invSpd = len / spd
+                drawBoneSegmentWorld(
+                    rx, ry, rz,
+                    rx - dx * invSpd, ry + len, rz - dz * invSpd,
+                    0.026f, 0.78f, 0.90f, 1.0f, 0.56f,
+                )
+            }
+        }
+
+        // 3. Expanding rain splash ripple rings on ground/platforms AND character head/shoulders
+        for (i in 0 until DynamicWeatherEngine.MAX_SPLASH_RINGS) {
+            val age = weatherEngine.ringAge[i]
+            val maxAge = weatherEngine.ringMaxAge[i]
+            if (age >= maxAge || maxAge <= 0f) continue
+            val p = (age / maxAge).coerceIn(0f, 1f)
+            val onActor = weatherEngine.ringOnActor[i]
+            val rad = if (onActor) 0.10f + p * 0.42f else 0.12f + p * 0.68f
+            val a = (1f - p) * (if (onActor) 0.78f else 0.52f)
+            drawMesh(
+                GlMeshes.disc,
+                weatherEngine.ringX[i], weatherEngine.ringY[i], weatherEngine.ringZ[i],
+                0f, rad, 1f, rad,
+                0.82f, 0.94f, 1.0f, a, 0.85f, 0.4f,
+            )
+        }
+
+        // 4. Rebounding gravity-driven rain splash micro-droplets
+        for (i in 0 until DynamicWeatherEngine.MAX_DROPLETS) {
+            val age = weatherEngine.dropAge[i]
+            val maxAge = weatherEngine.dropMaxAge[i]
+            if (age >= maxAge || maxAge <= 0f) continue
+            val a = (1f - age / maxAge) * 0.82f
+            drawMesh(
+                GlMeshes.sphere,
+                weatherEngine.dropX[i], weatherEngine.dropY[i], weatherEngine.dropZ[i],
+                0f, 0.045f, 0.045f, 0.045f,
+                0.86f, 0.95f, 1.0f, a, 0.9f, 0.5f,
+            )
+        }
+
+        // 5. Deflected swirling snow crystals
+        val snowCount = weatherEngine.activeSnowCount
+        if (snowCount > 0) {
+            for (i in 0 until snowCount) {
+                val sz = weatherEngine.snowSize[i]
+                drawMesh(
+                    GlMeshes.sphere,
+                    weatherEngine.snowX[i], weatherEngine.snowY[i], weatherEngine.snowZ[i],
+                    0f, sz, sz, sz,
+                    0.95f, 0.98f, 1.0f, 0.86f, 0.65f, 0.1f,
+                )
+            }
+        }
+
+        // 6. Gritty amber dust storm streaks
+        val dustCount = weatherEngine.activeDustCount
+        if (dustCount > 0) {
+            val dx = wf.windX * 2.2f
+            val dz = wf.windZ * 2.2f
+            for (i in 0 until dustCount) {
+                val px = weatherEngine.dustX[i]
+                val py = weatherEngine.dustY[i]
+                val pz = weatherEngine.dustZ[i]
+                val len = weatherEngine.dustSize[i] * 3.8f
+                val dMag = sqrt(dx * dx + dz * dz).coerceAtLeast(0.5f)
+                drawBoneSegmentWorld(
+                    px, py, pz,
+                    px - (dx / dMag) * len, py, pz - (dz / dMag) * len,
+                    0.065f, 0.86f, 0.66f, 0.40f, 0.36f,
+                )
+            }
+        }
+
+        GLES20.glDepthMask(true)
+    }
+
+    private fun renderVolumetricAtmosphere(
+        envId: String,
+        post: PostProcessSettings,
+        weatherField: WeatherFieldState,
+        lx: Float, ly: Float, lz: Float,
+        keyRgb: Triple<Float, Float, Float>, keyInt: Float,
+        bx: Float, by: Float, bz: Float,
+        backRgb: Triple<Float, Float, Float>, backInt: Float,
+        isNight: Boolean,
+        time: Float,
+    ) {
+        val drawShafts = post.volumetricLighting && post.volumetricIntensity > 0.02f && (keyInt > 0.04f || backInt > 0.04f)
+        val drawSun = post.sunGlareEnabled && post.sunGlareIntensity > 0.02f && keyInt > 0.05f && envId != "theater_stage"
+        val drawMotes = post.dustMotesEnabled && volumetricEngine.activeMoteCount > 0
+        if (!drawShafts && !drawSun && !drawMotes) return
+
+        GLES20.glDepthMask(false)
+        // Additive blending produces authentic soft overlapping light shafts and glowing motes
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+
+        val fogBoost = 1f + weatherField.fogDensityAdd * 10f
+        val volMul = post.volumetricIntensity.coerceIn(0f, 1.5f) * fogBoost.coerceIn(1f, 2.2f)
+
+        // 1. Luminous 3D Sun / Moon disc anchored along the key directional light vector
+        if (drawSun) {
+            val sx = curCamX + lx * 66f
+            val sy = curCamY + ly * 66f
+            val sz = curCamZ + lz * 66f
+            val baseR = if (isNight) 2.4f else 3.8f
+            val sunAlpha = (0.35f + post.sunGlareIntensity * 0.45f).coerceIn(0.2f, 0.92f)
+            // Outer warm/moon corona
+            drawMesh(GlMeshes.sphere, sx, sy, sz, 0f, baseR * 2.4f, baseR * 2.4f, baseR * 2.4f, keyRgb.first, keyRgb.second, keyRgb.third, sunAlpha * 0.34f, 1f, 0f)
+            // Bright inner solar core
+            drawMesh(GlMeshes.sphere, sx, sy, sz, 0f, baseR, baseR, baseR, (keyRgb.first * 0.5f + 0.5f), (keyRgb.second * 0.5f + 0.5f), (keyRgb.third * 0.5f + 0.5f), sunAlpha, 1f, 0f)
+        }
+
+        // 2. Angled Volumetric God-Ray Shafts aligned dynamically to live Key & Back light vectors
+        if (drawShafts) {
+            val shaftLen = if (envId == "theater_stage") 10.5f else 18.5f
+            if (keyInt > 0.04f) {
+                val baseAlpha = (0.022f + volMul * 0.032f) * keyInt.coerceIn(0.2f, 1.6f)
+                for (i in 0 until VolumetricAtmosphereEngine.SHAFT_COUNT) {
+                    val ax = volumetricEngine.shaftAnchorX[i] + sin(time * 0.25f + i) * 0.3f
+                    val az = volumetricEngine.shaftAnchorZ[i]
+                    val topX = ax + lx * shaftLen
+                    val topY = 0.05f + ly * shaftLen
+                    val topZ = az + lz * shaftLen
+                    val w = volumetricEngine.shaftWidth[i] * (0.85f + volMul * 0.2f)
+                    val a = (baseAlpha * volumetricEngine.shaftStrength[i]).coerceIn(0.01f, 0.14f)
+                    // Outer soft veil beam + concentrated bright inner core
+                    drawBoneSegmentWorld(ax, 0.05f, az, topX, topY, topZ, w, keyRgb.first, keyRgb.second, keyRgb.third, a * 0.58f)
+                    drawBoneSegmentWorld(ax, 0.05f, az, topX, topY, topZ, w * 0.42f, keyRgb.first, keyRgb.second, keyRgb.third, a * 0.95f)
+                }
+            }
+            // Subtle cool/cyan volumetric rim shafts from Back light
+            if (backInt > 0.08f) {
+                val rimAlpha = (0.018f + volMul * 0.026f) * backInt.coerceIn(0.2f, 1.6f)
+                val rimAnchors = floatArrayOf(-3.8f, 3.8f)
+                for (i in rimAnchors.indices) {
+                    val ax = rimAnchors[i]
+                    val az = -2.2f
+                    val rLen = 14f
+                    drawBoneSegmentWorld(
+                        ax, 0.1f, az,
+                        ax + bx * rLen, 0.1f + by * rLen, az + bz * rLen,
+                        2.1f, backRgb.first, backRgb.second, backRgb.third, rimAlpha.coerceIn(0.01f, 0.11f),
+                    )
+                }
+            }
+            // Enhanced theater stage overhead spotlight cones
+            if (envId == "theater_stage") {
+                val spotXs = floatArrayOf(-4.5f, -1.5f, 1.5f, 4.5f)
+                for (i in spotXs.indices) {
+                    val useKey = i % 2 == 0
+                    val col = if (useKey) keyRgb else backRgb
+                    val inten = if (useKey) keyInt else backInt
+                    if (inten <= 0.04f) continue
+                    val sway = sin(time * 0.5f + i) * 0.35f
+                    val a = (0.032f + volMul * 0.038f) * inten.coerceIn(0.2f, 1.4f)
+                    drawBoneSegmentWorld(
+                        spotXs[i] + sway, 0.85f, -0.5f,
+                        spotXs[i], 6.65f, 0f,
+                        1.45f, col.first, col.second, col.third, a.coerceIn(0.01f, 0.13f),
+                    )
+                }
+            }
+        }
+
+        // 3. Illuminated Floating Dust Motes glittering inside the light volume
+        if (drawMotes) {
+            val moteCount = volumetricEngine.activeMoteCount
+            val dAlphaMul = (0.45f + post.dustMotesDensity * 0.55f).coerceIn(0.2f, 1.15f) *
+                (0.55f + post.volumetricIntensity * 0.45f).coerceIn(0.4f, 1.3f)
+            val mr = (keyRgb.first * 0.65f + backRgb.first * 0.15f + 0.2f).coerceIn(0f, 1f)
+            val mg = (keyRgb.second * 0.65f + backRgb.second * 0.15f + 0.2f).coerceIn(0f, 1f)
+            val mb = (keyRgb.third * 0.65f + backRgb.third * 0.15f + 0.2f).coerceIn(0f, 1f)
+            for (i in 0 until moteCount) {
+                val sz = volumetricEngine.moteSize[i] * (0.85f + volumetricEngine.moteTwinkle[i] * 0.5f)
+                val a = (volumetricEngine.moteGlow[i] * 0.68f * dAlphaMul).coerceIn(0.08f, 0.88f)
+                drawMesh(
+                    GlMeshes.sphere,
+                    volumetricEngine.moteX[i],
+                    volumetricEngine.moteY[i],
+                    volumetricEngine.moteZ[i],
+                    0f, sz, sz, sz,
+                    mr, mg, mb, a, 1f, 0f,
+                )
+            }
+        }
+
+        // Restore standard alpha blending & depth writes
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(true)
     }
 
     private fun recordJoint(mat: FloatArray, isCloth: Boolean): Int {
