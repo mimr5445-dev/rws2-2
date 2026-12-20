@@ -68,6 +68,7 @@ data class StudioUiState(
     val showGrid: Boolean = true,
     val showVfxOverlay: Boolean = true,
     val showFireOverlay: Boolean = true,
+    val showRigOverlay: Boolean = false,
     val groundSnap: Boolean = true,
     val touchTool: TouchTool = TouchTool.ORBIT,
     val selectedCastId: String? = null,
@@ -291,6 +292,13 @@ class StudioViewModel(
     fun toggleLoop() = _uiState.update { it.copy(loopEnabled = !it.loopEnabled) }
     fun toggleVfxOverlay() = _uiState.update { it.copy(showVfxOverlay = !it.showVfxOverlay) }
     fun toggleFireOverlay() = _uiState.update { it.copy(showFireOverlay = !it.showFireOverlay) }
+    fun toggleRigOverlay() = _uiState.update {
+        val next = !it.showRigOverlay
+        it.copy(
+            showRigOverlay = next,
+            toast = if (next) "تم إظهار الهيكل العظمي التفاعلي 3D" else "تم إخفاء الهيكل العظمي",
+        )
+    }
     fun toggleGroundSnap() = _uiState.update {
         val next = !it.groundSnap
         if (next && it.selectedCastId != null) {
@@ -666,6 +674,108 @@ class StudioViewModel(
         showToast("تم توليد مظهر جديد")
     }
 
+    // --- Rakan Domino Motion Engine Actions ---
+
+    fun openSmartMotion(castId: String? = null) {
+        val st = _uiState.value
+        val targetId = castId
+            ?: st.selectedCastId
+            ?: st.scenario.cast.firstOrNull { it.kind == "character" }?.id
+            ?: st.scenario.cast.firstOrNull()?.id
+        _uiState.update {
+            it.copy(
+                selectedCastId = targetId,
+                activeDrawer = StudioDrawerTab.INSPECTOR,
+                inspectorSubTab = InspectorSubTab.MOTION,
+                drawerExpanded = true,
+                scriptError = "",
+            )
+        }
+    }
+
+    fun updateSmartRig(id: String, transform: (SmartRigConfig) -> SmartRigConfig) {
+        val st = _uiState.value
+        val updated = st.scenario.cast.map { member ->
+            if (member.id != id) member
+            else {
+                val cur = member.smartRig ?: SmartRigConfig()
+                val next = transform(cur).let { cfg ->
+                    cfg.copy(
+                        motionEnergy = cfg.motionEnergy.coerceIn(0.2f, 1.8f),
+                        animeSnap = cfg.animeSnap.coerceIn(0f, 1f),
+                        waveDelay = cfg.waveDelay.coerceIn(0f, 0.35f),
+                        locomotionWeight = cfg.locomotionWeight.coerceIn(0f, 1f),
+                        actionWeight = cfg.actionWeight.coerceIn(0f, 1f),
+                        emotionWeight = cfg.emotionWeight.coerceIn(0f, 1f),
+                        secondaryPhysicsWeight = cfg.secondaryPhysicsWeight.coerceIn(0f, 1.5f),
+                        faceWeight = cfg.faceWeight.coerceIn(0f, 1f),
+                        lookAtIntensity = cfg.lookAtIntensity.coerceIn(0f, 1f),
+                        clothStiffness = cfg.clothStiffness.coerceIn(0.15f, 1.0f),
+                        clothDamping = cfg.clothDamping.coerceIn(0.08f, 0.92f),
+                        windStrength = cfg.windStrength.coerceIn(0f, 1.5f),
+                        clothResponsiveness = cfg.clothResponsiveness.coerceIn(0.25f, 2.0f),
+                    )
+                }
+                member.copy(smartRig = next)
+            }
+        }
+        _uiState.update { it.copy(scenario = it.scenario.copy(cast = updated)) }
+    }
+
+    fun applyClothPreset(id: String, preset: com.aistudio.rakanstudio.engine.ClothPhysicsPreset) {
+        updateSmartRig(id) {
+            it.copy(
+                clothPreset = preset.id,
+                clothStiffness = preset.stiffness,
+                clothDamping = preset.damping,
+                clothResponsiveness = preset.responsiveness,
+                windStrength = preset.windStrength,
+            )
+        }
+        showToast("فيزياء القماش: ${preset.label}")
+    }
+
+    fun triggerDominoCycle(
+        id: String,
+        cycleId: String,
+        label: String,
+        lookAtTarget: String? = null,
+        addTimelineEvent: Boolean = true,
+    ) {
+        updateSmartRig(id) { it.copy(activeCycle = if (cycleId == "idle") null else cycleId) }
+        if (addTimelineEvent && cycleId != "idle") {
+            val st = _uiState.value
+            val newEv = MotionEvent(
+                id = "ev_${UUID.randomUUID().toString().take(8)}",
+                t = st.currentTime,
+                type = "action",
+                actor = id,
+                anim = cycleId,
+                lookAt = lookAtTarget,
+                dur = 2.6f,
+            )
+            val updatedEvents = (st.scenario.events + newEv).sortedBy { it.t }
+            val newDur = maxOf(st.scenario.duration, st.currentTime + 2.6f)
+            commit(st.scenario.copy(events = updatedEvents, duration = newDur))
+        }
+        showToast("موجة دومينو: $label")
+    }
+
+    fun applySmartRigToAll(srcId: String) {
+        val st = _uiState.value
+        val src = st.scenario.cast.find { it.id == srcId }?.smartRig ?: SmartRigConfig()
+        val updated = st.scenario.cast.map { member ->
+            if (member.kind == "character") member.copy(smartRig = src) else member
+        }
+        commit(st.scenario.copy(cast = updated))
+        showToast("طُبّقت إعدادات المحرك الذكي على جميع الشخصيات")
+    }
+
+    fun resetSmartRig(id: String) {
+        updateCastMember(id) { it.copy(smartRig = null, bones = null) }
+        showToast("تمت إعادة ضبط المحرك الذكي للوضع الافتراضي")
+    }
+
     fun removeCastMember(id: String) {
         val st = _uiState.value
         if (st.scenario.cast.size <= 1) {
@@ -745,12 +855,110 @@ class StudioViewModel(
         showToast("تم حذف الحدث")
     }
 
+    fun updateEvent(eventId: String, transform: (MotionEvent) -> MotionEvent) {
+        val st = _uiState.value
+        var maxEnd = st.scenario.duration
+        val updated = st.scenario.events.map { ev ->
+            if (ev.id == eventId) {
+                val next = transform(ev).let { e ->
+                    e.copy(
+                        t = e.t.coerceAtLeast(0f),
+                        dur = e.dur?.coerceIn(0.4f, 30f),
+                        blendIn = e.blendIn?.coerceIn(0f, 1.5f),
+                        blendOut = e.blendOut?.coerceIn(0f, 1.5f),
+                        layerWeight = e.layerWeight?.coerceIn(0f, 1f),
+                    )
+                }
+                maxEnd = maxOf(maxEnd, next.t + (next.dur ?: 1.5f))
+                next
+            } else ev
+        }.sortedBy { it.t }
+        commit(st.scenario.copy(events = updated, duration = maxEnd))
+    }
+
+    fun duplicateEvent(eventId: String) {
+        val st = _uiState.value
+        val src = st.scenario.events.find { it.id == eventId } ?: return
+        val shift = maxOf(0.5f, (src.dur ?: 1.8f) * 0.65f)
+        val copy = src.copy(
+            id = "ev_${UUID.randomUUID().toString().take(8)}",
+            t = src.t + shift,
+            blendIn = src.blendIn ?: 0.45f,
+            blendOut = src.blendOut ?: 0.35f,
+        )
+        val updated = (st.scenario.events + copy).sortedBy { it.t }
+        val newDur = maxOf(st.scenario.duration, copy.t + (copy.dur ?: 1.8f))
+        commit(st.scenario.copy(events = updated, duration = newDur))
+        showToast("تمت مضاعفة الموجة مع تداخل للمزج")
+    }
+
+    fun addDominoEvent(
+        actorId: String,
+        animId: String,
+        dur: Float = 2.6f,
+        blendIn: Float = 0.35f,
+        blendOut: Float = 0.30f,
+        easing: String = "easeInOut",
+    ): String {
+        val st = _uiState.value
+        val newId = "ev_${UUID.randomUUID().toString().take(8)}"
+        val ev = MotionEvent(
+            id = newId,
+            t = st.currentTime,
+            type = "action",
+            actor = actorId,
+            anim = animId,
+            dur = dur.coerceIn(0.6f, 20f),
+            blendIn = blendIn,
+            blendOut = blendOut,
+            layerWeight = 1f,
+            easing = easing,
+        )
+        val newDur = maxOf(st.scenario.duration, ev.t + (ev.dur ?: 2.6f))
+        commit(st.scenario.copy(events = (st.scenario.events + ev).sortedBy { it.t }, duration = newDur))
+        showToast("أُضيفت موجة دومينو للخط الزمني")
+        return newId
+    }
+
     fun updateFocusedShot(transform: (ShotDefinition) -> ShotDefinition) {
         val st = _uiState.value
         val shots = st.scenario.shots.orEmpty()
         val targetId = st.focusedShotId ?: shots.firstOrNull()?.id ?: return
         val updated = shots.map { if (it.id == targetId) transform(it) else it }
         commit(st.scenario.copy(shots = updated))
+    }
+
+    fun applyCinemaLookPreset(preset: CinemaLookPreset) {
+        updateFocusedShot { sh ->
+            sh.copy(
+                colorGrading = preset.grading,
+                postProcessing = preset.post,
+            )
+        }
+        showToast("طُبّق النمط السينمائي: ${preset.name}")
+    }
+
+    fun updatePostProcess(transform: (PostProcessSettings) -> PostProcessSettings) {
+        updateFocusedShot { sh ->
+            sh.copy(postProcessing = transform(sh.postProcessing))
+        }
+    }
+
+    fun updateColorGrade(transform: (ColorGradeSettings) -> ColorGradeSettings) {
+        updateFocusedShot { sh ->
+            sh.copy(colorGrading = transform(sh.colorGrading))
+        }
+    }
+
+    fun resetCinemaLook() {
+        val natural = CinemaLookCatalog.presets.first()
+        updateFocusedShot { sh ->
+            sh.copy(
+                colorGrading = natural.grading,
+                postProcessing = natural.post,
+            )
+        }
+        showToast("تمت إعادة ضبط الألوان والتأثيرات السينمائية")
     }
 
     fun applyLookToAllShots() {
@@ -1113,6 +1321,7 @@ class StudioViewModel(
                 label = member.label,
                 material = member.material,
                 appearance = member.appearance,
+                smartRig = member.smartRig,
             )
         }
         return LookAndLightingBundle(
@@ -1198,6 +1407,7 @@ class StudioViewModel(
                 member.copy(
                     material = saved.material ?: member.material,
                     appearance = saved.appearance,
+                    smartRig = saved.smartRig ?: member.smartRig,
                 )
             } else {
                 member

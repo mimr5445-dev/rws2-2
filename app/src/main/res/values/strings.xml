@@ -58,5 +58,6 @@
     <string name="studio_appearance_pill">الألوان والمظهر</string>
     <string name="cd_appearance">تغيير ألوان ومظهر الشخصية ثلاثية الأبعاد</string>
     <string name="cd_lighting">أدوات التحكم المتقدمة في إضاءة المسرح</string>
+    <string name="cd_rig_overlay">إظهار أو إخفاء الهيكل العظمي والمفاصل ثلاثية الأبعاد</string>
     <string name="local_storage_notice">البيانات تُحفظ محليًا على جهازك (Room). للمزامنة السحابية لاحقًا يمكن تفعيل Firebase.</string>
 </resources>

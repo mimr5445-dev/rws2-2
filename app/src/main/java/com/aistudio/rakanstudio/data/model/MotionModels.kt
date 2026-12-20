@@ -32,6 +32,28 @@ data class CharacterAppearance(
 )
 
 @Serializable
+data class SmartRigConfig(
+    val motionEnergy: Float = 1.0f,          // 0.2..1.8 amplitude of domino wave
+    val animeSnap: Float = 0.55f,            // 0.0 (smooth realistic) .. 1.0 (snappy anime hold+overshoot)
+    val waveDelay: Float = 0.14f,            // 0.0..0.35s domino phase offset cascading down bones
+    val locomotionWeight: Float = 1.0f,      // 0..1 pelvis + legs + bounce layer
+    val actionWeight: Float = 1.0f,          // 0..1 spine + chest + arms upper-body action layer
+    val emotionWeight: Float = 0.85f,        // 0..1 breathing & emotion posture offset
+    val secondaryPhysicsWeight: Float = 1.0f,// 0..1.5 cloak/scarf/hair spring chain lag
+    val faceWeight: Float = 1.0f,            // 0..1 blink, brow tilt, gaze, jaw/mouth
+    val autoBlink: Boolean = true,
+    val lookAtIntensity: Float = 0.85f,      // 0..1 eye/head gaze intensity
+    val activeCycle: String? = null,         // optional continuous preview/loop wave program
+    val surfaceGrounding: Boolean = true,    // auto foot-locking & anti-penetration on ground/platforms
+    val footLockStrength: Float = 1.0f,      // 0..1 strength of pelvis/ankle grounding solver
+    val clothStiffness: Float = 0.55f,       // 0.15 (light silk) .. 1.0 (heavy armor cloak)
+    val clothDamping: Float = 0.42f,         // 0.10 (bouncy anime) .. 0.90 (heavy damped)
+    val windStrength: Float = 0.35f,         // 0.0 (calm) .. 1.5 (strong gale)
+    val clothResponsiveness: Float = 1.15f,  // 0.3 (subtle) .. 2.0 (dramatic inertia whip)
+    val clothPreset: String = "balanced",    // "silk" | "balanced" | "hero_anime" | "heavy" | "storm"
+)
+
+@Serializable
 data class CastMember(
     val id: String,
     val asset: String,
@@ -46,6 +68,7 @@ data class CastMember(
     val emotion: String? = null,
     val bones: BonePoseOverride? = null,
     val appearance: CharacterAppearance? = null,
+    val smartRig: SmartRigConfig? = null,
     val locked: Boolean? = null,
     val visible: Boolean? = null,
 )
@@ -158,6 +181,7 @@ data class PostProcessSettings(
     val fogDensity: Float = 0.012f,
     val fogColor: String = "#1B2430",
     val colorCorrection: Boolean = true,
+    val dofAutoFocus: Boolean = false,
 )
 
 @Serializable
@@ -242,6 +266,7 @@ data class SavedActorLook(
     val label: String? = null,
     val material: String? = null,
     val appearance: CharacterAppearance? = null,
+    val smartRig: SmartRigConfig? = null,
 )
 
 @Serializable
@@ -335,6 +360,9 @@ data class MotionEvent(
     val fade: Float? = null,
     val text: String? = null,
     val easing: String? = null,
+    val blendIn: Float? = null,
+    val blendOut: Float? = null,
+    val layerWeight: Float? = null,
 )
 
 @Serializable

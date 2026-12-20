@@ -591,106 +591,11 @@ fun InspectorDrawerContent(
             }
 
             InspectorSubTab.MOTION -> if (selected != null) {
-                var lookAtTarget by remember(selected.id) { mutableStateOf<String?>(null) }
-                Text("أفعال سريعة للشخصية عند ${formatStudioTimecode(state.currentTime)}", style = MaterialTheme.typography.labelLarge, color = PaperSoft)
-
-                val quickActions = listOf(
-                    "salute" to "تحية",
-                    "wave" to "تلويح",
-                    "point" to "إشارة",
-                    "aim" to "تصويب",
-                    "fire" to "إطلاق",
-                    "fight" to "قتال",
-                    "punch" to "لكمة",
-                    "jump" to "قفز",
-                    "crouch" to "انحناء",
-                    "sit" to "جلوس",
-                    "fall" to "سقوط",
-                    "celebrate" to "احتفال",
+                SmartMotionPanel(
+                    viewModel = viewModel,
+                    state = state,
+                    selected = selected,
                 )
-                quickActions.chunked(4).forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        row.forEach { (animId, animLabel) ->
-                            PillSelectButton(
-                                label = animLabel,
-                                selected = false,
-                                activeBg = AmberPrimary,
-                                activeFg = AmberOnPrimary,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    viewModel.addEvent(
-                                        MotionEvent(
-                                            t = state.currentTime,
-                                            type = "action",
-                                            actor = selected.id,
-                                            anim = animId,
-                                            lookAt = lookAtTarget,
-                                            dur = 2.0f,
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // Look-At Target Selector
-                val others = state.scenario.cast.filter { it.id != selected.id }
-                if (others.isNotEmpty()) {
-                    Text("النظر نحو (Look-At)", style = MaterialTheme.typography.bodySmall, color = MistMuted)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        PillSelectButton(
-                            label = "بلا هدف",
-                            selected = lookAtTarget == null,
-                            activeBg = CyanBright,
-                            activeFg = ObsidianNight,
-                            onClick = { lookAtTarget = null },
-                        )
-                        others.forEach { other ->
-                            PillSelectButton(
-                                label = viewModel.catalogRepo.castName(other),
-                                selected = lookAtTarget == other.id,
-                                activeBg = CyanBright,
-                                activeFg = ObsidianNight,
-                                onClick = { lookAtTarget = other.id },
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = BorderWarm)
-                Text("حركات الكتالوج الإضافية", style = MaterialTheme.typography.bodySmall, color = MistMuted)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    bundle.animations.values.take(24).forEach { anim ->
-                        PillSelectButton(
-                            label = anim.name,
-                            selected = false,
-                            activeBg = AmberPrimary,
-                            activeFg = AmberOnPrimary,
-                            onClick = {
-                                viewModel.addEvent(
-                                    MotionEvent(
-                                        t = state.currentTime,
-                                        type = "action",
-                                        actor = selected.id,
-                                        anim = anim.id,
-                                        lookAt = lookAtTarget,
-                                        dur = 2.0f,
-                                    ),
-                                )
-                            },
-                        )
-                    }
-                }
             }
 
             InspectorSubTab.EMOTION -> if (selected != null) {

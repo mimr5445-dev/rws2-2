@@ -46,6 +46,7 @@ fun GlStageView(
     showGrid: Boolean,
     showVfxOverlay: Boolean,
     showFireOverlay: Boolean,
+    showRigOverlay: Boolean = false,
     sunElevation: Float,
     sunAzimuth: Float,
     stageRig: StageLightingRig? = null,
@@ -68,7 +69,7 @@ fun GlStageView(
     val latestFrame by rememberUpdatedState(frame)
 
     val snapshot = remember(
-        scenario, frame, selectedCastId, showGrid, showVfxOverlay, showFireOverlay,
+        scenario, frame, selectedCastId, showGrid, showVfxOverlay, showFireOverlay, showRigOverlay,
         sunElevation, sunAzimuth, stageRig, orbitYaw, orbitPitch, orbitDist, panX, panZ,
     ) {
         GlSceneSnapshot(
@@ -78,6 +79,7 @@ fun GlStageView(
             showGrid = showGrid,
             showVfxOverlay = showVfxOverlay,
             showFireOverlay = showFireOverlay,
+            showRigOverlay = showRigOverlay,
             sunElevation = sunElevation,
             sunAzimuth = sunAzimuth,
             stageRig = stageRig,

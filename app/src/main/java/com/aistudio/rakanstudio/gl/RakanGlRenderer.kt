@@ -15,7 +15,15 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+import com.aistudio.rakanstudio.data.model.ColorGradeSettings
+import com.aistudio.rakanstudio.data.model.PostProcessSettings
 import com.aistudio.rakanstudio.data.model.StageLightingRig
+import com.aistudio.rakanstudio.engine.CharacterRigPose
+import com.aistudio.rakanstudio.engine.ClothPhysicsSolver
+import com.aistudio.rakanstudio.engine.DominoMotionEngine
+import com.aistudio.rakanstudio.engine.StageSurfacePhysics
+import kotlin.math.acos
+import kotlin.math.sqrt
 
 data class GlSceneSnapshot(
     val scenario: MotionScenario,
@@ -24,6 +32,7 @@ data class GlSceneSnapshot(
     val showGrid: Boolean,
     val showVfxOverlay: Boolean,
     val showFireOverlay: Boolean,
+    val showRigOverlay: Boolean = false,
     val sunElevation: Float,
     val sunAzimuth: Float,
     val stageRig: StageLightingRig? = null,
@@ -68,6 +77,45 @@ class RakanGlRenderer(
     private val mvpMatrix = FloatArray(16)
     private val tempMatrix = FloatArray(16)
 
+    // Pre-allocated matrices for hierarchical skeletal traversal (zero GC per frame)
+    private val mRoot = FloatArray(16)
+    private val mPelvis = FloatArray(16)
+    private val mSpine = FloatArray(16)
+    private val mChest = FloatArray(16)
+    private val mNeck = FloatArray(16)
+    private val mHead = FloatArray(16)
+    private val mLSh = FloatArray(16)
+    private val mLEl = FloatArray(16)
+    private val mLHand = FloatArray(16)
+    private val mRSh = FloatArray(16)
+    private val mREl = FloatArray(16)
+    private val mRHand = FloatArray(16)
+    private val mLHip = FloatArray(16)
+    private val mLKnee = FloatArray(16)
+    private val mLAnkle = FloatArray(16)
+    private val mRHip = FloatArray(16)
+    private val mRKnee = FloatArray(16)
+    private val mRAnkle = FloatArray(16)
+    private val mCloak0 = FloatArray(16)
+    private val mCloak1 = FloatArray(16)
+    private val mCloak2 = FloatArray(16)
+    private val mScarf0 = FloatArray(16)
+    private val mScarf1 = FloatArray(16)
+    private val mScarf2 = FloatArray(16)
+    private val mPart = FloatArray(16)
+    private val mBone = FloatArray(16)
+
+    // Reusable joint position recorders for X-Ray rig overlay (max 36 joints)
+    private val rigJointX = FloatArray(36)
+    private val rigJointY = FloatArray(36)
+    private val rigJointZ = FloatArray(36)
+    private val rigJointIsCloth = BooleanArray(36)
+    private var rigJointCount = 0
+    private val rigBoneFrom = IntArray(40)
+    private val rigBoneTo = IntArray(40)
+    private val rigBoneIsCloth = BooleanArray(40)
+    private var rigBoneCount = 0
+
     @Volatile
     private var viewW = 1
     @Volatile
@@ -76,6 +124,15 @@ class RakanGlRenderer(
     private var curCamX = 0f
     private var curCamY = 6f
     private var curCamZ = 16f
+
+    private val postProcessor = GlPostProcessor()
+    private val clothSolver = ClothPhysicsSolver()
+    private var lastFrameNano = 0L
+    private val projPt = FloatArray(4)
+    private val projOut = FloatArray(4)
+    private val mHairTip = FloatArray(16)
+    private val mHemL = FloatArray(16)
+    private val mHemR = FloatArray(16)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -164,6 +221,7 @@ class RakanGlRenderer(
         uEmissive = GLES20.glGetUniformLocation(program, "uEmissive")
         uSpecStrength = GLES20.glGetUniformLocation(program, "uSpecStrength")
         uCamPos = GLES20.glGetUniformLocation(program, "uCamPos")
+        postProcessor.initShaders()
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -174,6 +232,9 @@ class RakanGlRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val snap = snapshot ?: return
+        val nowNano = System.nanoTime()
+        val frameDt = if (lastFrameNano == 0L) 0.016f else ((nowNano - lastFrameNano) / 1_000_000_000f).coerceIn(0.001f, 0.055f)
+        lastFrameNano = nowNano
         val sc = snap.scenario
         val frame = snap.frame
         val tod = sc.timeOfDay ?: catalogRepo.bundle.environments[sc.environment]?.time ?: "night"
@@ -187,6 +248,22 @@ class RakanGlRenderer(
             isGolden -> Triple(0.76f, 0.45f, 0.28f)
             else -> Triple(0.58f, 0.74f, 0.89f)
         }
+
+        val post = frame.activeShot?.postProcessing ?: PostProcessSettings()
+        val grade = frame.activeShot?.colorGrading ?: ColorGradeSettings()
+        val wantsPost = post.bloom || post.dof || post.vignette || post.grain ||
+            post.colorCorrection || grade.lut != "none" || post.toneMapping != "none"
+        val useFbo = wantsPost && postProcessor.ensureSize(viewW, viewH)
+
+        if (useFbo) {
+            postProcessor.bindSceneTarget()
+        } else {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glViewport(0, 0, viewW, viewH)
+        }
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
         GLES20.glClearColor(bgR, bgG, bgB, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
@@ -289,15 +366,18 @@ class RakanGlRenderer(
             val isSelected = act.member.id == snap.selectedCastId
             val s = act.member.scale ?: 1f
 
-            // Ground contact shadow disc
-            drawMesh(GlMeshes.disc, act.x, 0.03f, act.z, 0f, 1.3f * s, 1f, 1.3f * s, 0f, 0f, 0f, if (act.y > 0.5f) 0.2f else 0.42f, 0f)
+            // Surface-aligned ground/platform contact shadow disc
+            val gY = act.groundY
+            val airGap = (act.y - gY).coerceAtLeast(0f)
+            val shadowAlpha = (0.42f - airGap * 0.14f).coerceIn(0.12f, 0.44f)
+            drawMesh(GlMeshes.disc, act.x, gY + 0.03f, act.z, 0f, 1.3f * s, 1f, 1.3f * s, 0f, 0f, 0f, shadowAlpha, 0f)
             if (isSelected) {
-                // Amber selection ring halo
-                drawMesh(GlMeshes.cylinder, act.x, 0.04f, act.z, 0f, 1.75f * s, 0.08f, 1.75f * s, 1.0f, 0.69f, 0.0f, 0.78f, 1f)
+                // Amber selection ring halo resting on current surface
+                drawMesh(GlMeshes.cylinder, act.x, gY + 0.04f, act.z, 0f, 1.75f * s, 0.08f, 1.75f * s, 1.0f, 0.69f, 0.0f, 0.78f, 1f)
             }
 
             when (act.member.kind) {
-                "character" -> drawCharacter3D(act, s, frame.time)
+                "character" -> drawCharacter3D(sc, act, s, frame.time, frameDt, snap.showRigOverlay, isSelected)
                 "vehicle" -> drawVehicle3D(act, s, frame.time)
                 else -> drawProp3D(act, s, frame.time)
             }
@@ -357,6 +437,31 @@ class RakanGlRenderer(
                     drawMesh(GlMeshes.sphere, sx, sy, sz, 0f, 0.14f, 0.14f, 0.14f, 0.95f, 0.97f, 1f, 0.82f, 1f)
                 }
             }
+        }
+
+        // 8. Mobile-friendly GLES2 Post-Processing Composite (Bloom, DoF, ACES, Color Grading, Vignette, Grain)
+        if (useFbo) {
+            var focusUvX = 0.5f
+            var focusUvY = 0.52f
+            if (post.dof && post.dofAutoFocus) {
+                val focusActor = snap.selectedCastId?.let { frame.actors[it] }
+                    ?: frame.activeShot?.camera?.target?.let { frame.actors[it] }
+                    ?: sortedActors.firstOrNull { it.member.kind == "character" && it.member.visible != false }
+                if (focusActor != null) {
+                    projPt[0] = focusActor.x
+                    projPt[1] = focusActor.y + 1.25f
+                    projPt[2] = focusActor.z
+                    projPt[3] = 1f
+                    Matrix.multiplyMV(projOut, 0, vpMatrix, 0, projPt, 0)
+                    if (projOut[3] > 0.01f) {
+                        val nx = projOut[0] / projOut[3]
+                        val ny = projOut[1] / projOut[3]
+                        focusUvX = (nx * 0.5f + 0.5f).coerceIn(0.15f, 0.85f)
+                        focusUvY = (ny * 0.5f + 0.5f).coerceIn(0.2f, 0.85f)
+                    }
+                }
+            }
+            postProcessor.applyComposite(post, grade, focusUvX, focusUvY, frame.time)
         }
     }
 
@@ -618,13 +723,21 @@ class RakanGlRenderer(
         }
     }
 
-    private fun drawCharacter3D(act: EvaluatedActor, scale: Float, time: Float) {
+    private fun drawCharacter3D(
+        sc: MotionScenario,
+        act: EvaluatedActor,
+        scale: Float,
+        time: Float,
+        frameDt: Float,
+        showRigOverlay: Boolean,
+        isSelected: Boolean,
+    ) {
         val spec = catalogRepo.bundle.characters[act.member.asset]
         val app = act.member.appearance
         val matSpec = act.member.material?.takeIf { it != "default" }?.let { catalogRepo.bundle.materials[it] }
         val matTint = (app?.materialTintStrength ?: if (matSpec != null) 0.45f else 0f).coerceIn(0f, 1f)
         val matRgb = matSpec?.let { parseRgb(it.color) }
-        val specBoost = matSpec?.let { (it.metalness * 0.75f + (1f - it.roughness) * 0.35f).coerceIn(0f, 0.95f) } ?: 0.12f
+        val specBoost = matSpec?.let { (it.metalness * 0.75f + (1f - it.roughness) * 0.35f).coerceIn(0f, 0.95f) } ?: 0.14f
         val actorAlpha = (matSpec?.opacity ?: 1f).coerceIn(0.35f, 1f)
 
         val baseJacket = app?.jacketColor?.let { parseRgb(it) } ?: intToRgb(spec?.jacket ?: 0x2A3140)
@@ -643,139 +756,416 @@ class RakanGlRenderer(
         val hScale = scale * (spec?.height ?: 1f) * (app?.heightScale ?: 1f).coerceIn(0.7f, 1.35f)
         val bScale = scale * (spec?.build ?: 1f) * (app?.buildScale ?: 1f).coerceIn(0.75f, 1.4f)
 
-        val fRad = Math.toRadians(act.facing.toDouble()).toFloat()
-        val sinF = sin(fRad)
-        val cosF = cos(fRad)
-
-        val speedAnim = when {
-            act.isMoving && act.anim == "run" -> 12f
-            act.isMoving -> 7f
-            else -> 2.4f
-        }
-        val stride = when {
-            act.isMoving && act.anim == "run" -> sin(time * speedAnim) * 0.45f
-            act.isMoving -> sin(time * speedAnim) * 0.26f
-            else -> 0f
-        }
-        val bobY = when {
-            act.anim == "jump" -> abs(sin(time * 5.2f)) * 1.1f * hScale
-            act.anim == "celebrate" -> abs(sin(time * 6.5f)) * 0.5f * hScale
-            act.anim == "crouch" || act.anim == "sit" -> -0.35f * hScale
-            act.isMoving -> abs(sin(time * speedAnim)) * 0.09f * hScale
-            else -> sin(time * 2.2f) * 0.025f * hScale
-        }
-
-        val bx = act.x
-        val by = act.y + bobY
-        val bz = act.z
-        val fallen = act.anim == "fall"
-
         val hasCloak = app?.cloak ?: (spec?.cloak == true)
         val hasScarfTail = app?.scarfTail ?: (spec?.scarfTail == true)
         val hasBeard = app?.beard ?: (spec?.beard == true)
         val hasGlasses = app?.glasses ?: (spec?.glasses == true)
         val headgear = app?.headgear ?: (spec?.headgear ?: "none")
 
-        val legOffX = cosF * 0.17f * bScale
-        val legOffZ = -sinF * 0.17f * bScale
-        if (!fallen) {
-            // Left & right legs
-            drawMesh(GlMeshes.cylinder, bx - legOffX + sinF * stride * 0.5f, by, bz - legOffZ + cosF * stride * 0.5f, act.facing, 0.20f * bScale, 0.85f * hScale, 0.20f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
-            drawMesh(GlMeshes.cylinder, bx + legOffX - sinF * stride * 0.5f, by, bz + legOffZ - cosF * stride * 0.5f, act.facing, 0.20f * bScale, 0.85f * hScale, 0.20f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
-            // Torso / Jacket
-            drawMesh(GlMeshes.cube, bx, by + 0.82f * hScale, bz, act.facing, 0.58f * bScale, 0.78f * hScale, 0.34f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
-            // Belt accent stripe
-            drawMesh(GlMeshes.cube, bx, by + 0.86f * hScale, bz, act.facing, 0.60f * bScale, 0.08f * hScale, 0.36f * bScale, ar, ag, ab, actorAlpha, accentEmissive * 0.7f, specBoost + 0.2f)
-            // Collar / Scarf accent band
-            drawMesh(GlMeshes.cube, bx, by + 1.46f * hScale, bz, act.facing, 0.62f * bScale, 0.14f * hScale, 0.38f * bScale, ar, ag, ab, actorAlpha, accentEmissive, specBoost + 0.2f)
+        val basePose = DominoMotionEngine.evaluate(
+            anim = act.anim,
+            prevAnim = act.prevAnim,
+            blendFactor = act.animBlend,
+            emotion = act.emotion,
+            time = time,
+            actorSeed = act.member.id.hashCode() and 0x7FFF,
+            moveSpeed = act.moveSpeed,
+            turnVelocity = act.turnVelocity,
+            lookAtDeltaYaw = act.lookAtDeltaYaw,
+            rigCfg = act.member.smartRig,
+            boneOverrideHeadYaw = act.member.bones?.headYaw,
+            boneOverrideHeadPitch = act.member.bones?.headPitch,
+            boneOverrideTorsoLean = act.member.bones?.torsoLean,
+            boneOverrideArmRaise = act.member.bones?.armRaise,
+        )
+        val pose = clothSolver.solve(
+            actorId = act.member.id,
+            scenario = sc,
+            act = act,
+            basePose = basePose,
+            rigCfg = act.member.smartRig,
+            frameTime = time,
+            frameDt = frameDt,
+        )
 
-            // Optional Flowing Cloak behind torso
-            if (hasCloak) {
-                val sway = sin(time * 2.8f + bx) * 0.10f * bScale
+        val fRad = Math.toRadians(act.facing.toDouble()).toFloat()
+        val sinF = sin(fRad)
+        val cosF = cos(fRad)
+
+        if (pose.fallen) {
+            drawMesh(GlMeshes.cube, act.x, act.y + 0.15f, act.z, act.facing, 0.56f * bScale, 0.28f * hScale, 1.55f * hScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+            drawMesh(GlMeshes.sphere, act.x + sinF * 0.85f * hScale, act.y + 0.25f, act.z + cosF * 0.85f * hScale, act.facing, 0.42f * bScale, 0.42f * hScale, 0.42f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
+            return
+        }
+
+        // Proportions scaled cleanly
+        val thighLen = 0.44f * hScale
+        val shinLen = 0.42f * hScale
+        val pelvisBaseY = 0.86f * hScale
+        val spineLen = 0.36f * hScale
+        val chestLen = 0.38f * hScale
+        val neckLen = 0.14f * hScale
+        val upperArmLen = 0.31f * hScale
+        val foreArmLen = 0.29f * hScale
+        val hipHalfW = 0.16f * bScale
+        val shHalfW = 0.36f * bScale
+
+        // Lightweight FK foot-locking anti-penetration solver (keeps feet firmly on floor/platform)
+        val surfaceGrounding = act.member.smartRig?.surfaceGrounding ?: true
+        val footLock = (act.member.smartRig?.footLockStrength ?: 1.0f).coerceIn(0f, 1f)
+        val pelvisRollRad = Math.toRadians(pose.pelvisRoll.toDouble()).toFloat()
+        val lHipDrop = -0.02f * hScale - hipHalfW * sin(pelvisRollRad)
+        val rHipDrop = -0.02f * hScale + hipHalfW * sin(pelvisRollRad)
+        val lAnkleLocalY = pelvisBaseY + pose.pelvisY * hScale + lHipDrop -
+            thighLen * cos(Math.toRadians(pose.lHipPitch.toDouble())).toFloat() -
+            shinLen * cos(Math.toRadians((pose.lKneePitch - pose.lHipPitch).toDouble())).toFloat()
+        val rAnkleLocalY = pelvisBaseY + pose.pelvisY * hScale + rHipDrop -
+            thighLen * cos(Math.toRadians(pose.rHipPitch.toDouble())).toFloat() -
+            shinLen * cos(Math.toRadians((pose.rKneePitch - pose.rHipPitch).toDouble())).toFloat()
+        val footSoleDrop = 0.085f * hScale
+        val minFootLocalY = minOf(lAnkleLocalY, rAnkleLocalY) - footSoleDrop
+        val footLiftY = if (surfaceGrounding && minFootLocalY < 0f) (-minFootLocalY) * footLock else 0f
+
+        rigJointCount = 0
+        rigBoneCount = 0
+
+        // --- 1. Root & Pelvis ---
+        Matrix.setIdentityM(mRoot, 0)
+        Matrix.translateM(mRoot, 0, act.x, act.y, act.z)
+        if (act.facing != 0f) Matrix.rotateM(mRoot, 0, act.facing, 0f, 1f, 0f)
+        Matrix.scaleM(mRoot, 0, pose.stretchXZ, pose.squashY, pose.stretchXZ)
+
+        copyMat(mPelvis, mRoot)
+        Matrix.translateM(mPelvis, 0, pose.pelvisSwayX * bScale, pelvisBaseY + pose.pelvisY * hScale + footLiftY, 0f)
+        applyEuler(mPelvis, pose.pelvisPitch, pose.pelvisYaw, pose.pelvisRoll)
+        val jPelvis = recordJoint(mPelvis, false)
+
+        // Pelvis / Hips block + Belt accent
+        drawPart(GlMeshes.cube, mPelvis, 0f, -0.06f * hScale, 0f, 0.50f * bScale, 0.18f * hScale, 0.31f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cube, mPelvis, 0f, 0.04f * hScale, 0f, 0.56f * bScale, 0.08f * hScale, 0.35f * bScale, ar, ag, ab, actorAlpha, accentEmissive * 0.7f, specBoost + 0.22f)
+
+        // --- 2. Spine -> Chest -> Neck -> Head ---
+        copyMat(mSpine, mPelvis)
+        Matrix.translateM(mSpine, 0, 0f, 0.10f * hScale, 0f)
+        applyEuler(mSpine, pose.spinePitch, pose.spineYaw, pose.spineRoll)
+        val jSpine = recordJoint(mSpine, false)
+        recordBone(jPelvis, jSpine, false)
+        drawPart(GlMeshes.cube, mSpine, 0f, 0f, 0f, 0.50f * bScale, spineLen, 0.31f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+
+        copyMat(mChest, mSpine)
+        Matrix.translateM(mChest, 0, 0f, spineLen, 0f)
+        applyEuler(mChest, pose.chestPitch, pose.chestYaw, pose.chestRoll)
+        val jChest = recordJoint(mChest, false)
+        recordBone(jSpine, jChest, false)
+        val chestBreath = pose.breathScale
+        drawPart(GlMeshes.cube, mChest, 0f, -0.02f * hScale, 0f, 0.60f * bScale * chestBreath, chestLen, 0.36f * bScale * chestBreath, jr, jg, jb, actorAlpha, 0f, specBoost)
+        // Collar / Scarf accent band on upper chest
+        drawPart(GlMeshes.cube, mChest, 0f, chestLen - 0.11f * hScale, 0f, 0.64f * bScale * chestBreath, 0.13f * hScale, 0.39f * bScale * chestBreath, ar, ag, ab, actorAlpha, accentEmissive, specBoost + 0.2f)
+
+        copyMat(mNeck, mChest)
+        Matrix.translateM(mNeck, 0, 0f, chestLen, 0f)
+        applyEuler(mNeck, pose.neckPitch, pose.neckYaw, 0f)
+        val jNeck = recordJoint(mNeck, false)
+        recordBone(jChest, jNeck, false)
+        drawPart(GlMeshes.cylinder, mNeck, 0f, -0.02f * hScale, 0f, 0.16f * bScale, neckLen + 0.04f * hScale, 0.16f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
+
+        copyMat(mHead, mNeck)
+        Matrix.translateM(mHead, 0, 0f, neckLen, 0f)
+        applyEuler(mHead, pose.headPitch, pose.headYaw, pose.headRoll)
+        Matrix.translateM(mHead, 0, 0f, 0.18f * hScale, 0f)
+        val jHead = recordJoint(mHead, false)
+        recordBone(jNeck, jHead, false)
+
+        // Head sphere
+        drawPart(GlMeshes.sphere, mHead, 0f, 0f, 0f, 0.44f * bScale, 0.46f * hScale, 0.44f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
+
+        // Living facial features (eyes, moving pupils, blinking eyelids, eyebrows, reactive mouth)
+        drawLivingFace(mHead, pose, bScale, hScale, sr, sg, sb, hr, hg, hb, actorAlpha)
+
+        // Hair crown + 2-segment articulated spring tail responding to turns, jumps & wind
+        if (headgear == "none" || headgear == "cap" || headgear == "beret" || headgear == "crown" || headgear == "hat") {
+            copyMat(mPart, mHead)
+            Matrix.translateM(mPart, 0, 0f, 0.10f * hScale, -0.02f * bScale)
+            applyEuler(mPart, pose.hairLagPitch, 0f, pose.hairLagRoll)
+            drawPart(GlMeshes.sphere, mPart, 0f, 0f, 0f, 0.47f * bScale, 0.29f * hScale, 0.47f * bScale, hr, hg, hb, actorAlpha, 0f, 0.12f)
+            // Back hair upper tuft + trailing whip tip
+            copyMat(mHairTip, mPart)
+            Matrix.translateM(mHairTip, 0, 0f, -0.10f * hScale, -0.17f * bScale)
+            applyEuler(mHairTip, pose.hairTipPitch * 0.55f, 0f, pose.hairTipRoll * 0.55f)
+            val jH0 = recordJoint(mHairTip, true)
+            recordBone(jHead, jH0, true)
+            drawPart(GlMeshes.cube, mHairTip, 0f, -0.12f * hScale, 0f, 0.34f * bScale, 0.18f * hScale, 0.11f * bScale, hr, hg, hb, actorAlpha, 0f, 0.10f)
+            Matrix.translateM(mHairTip, 0, 0f, -0.18f * hScale, -0.02f * bScale)
+            applyEuler(mHairTip, (pose.hairTipPitch - pose.hairLagPitch) * 0.85f, 0f, (pose.hairTipRoll - pose.hairLagRoll) * 0.85f)
+            val jH1 = recordJoint(mHairTip, true)
+            recordBone(jH0, jH1, true)
+            drawPart(GlMeshes.cube, mHairTip, 0f, -0.10f * hScale, 0f, 0.26f * bScale, 0.16f * hScale, 0.08f * bScale, hr * 0.92f, hg * 0.92f, hb * 0.92f, actorAlpha, 0f, 0.10f)
+        }
+
+        // Beard
+        if (hasBeard) {
+            drawPart(GlMeshes.cube, mHead, 0f, -0.22f * hScale, 0.15f * bScale, 0.28f * bScale, 0.15f * hScale, 0.18f * bScale, hr, hg, hb, actorAlpha, 0f, 0.06f)
+        }
+
+        // Glasses
+        if (hasGlasses) {
+            drawPart(GlMeshes.cube, mHead, -0.085f * bScale, 0.01f * hScale, 0.21f * bScale, 0.12f * bScale, 0.08f * hScale, 0.045f * bScale, 0.08f, 0.10f, 0.14f, 0.92f, 0.15f, 0.85f)
+            drawPart(GlMeshes.cube, mHead, 0.085f * bScale, 0.01f * hScale, 0.21f * bScale, 0.12f * bScale, 0.08f * hScale, 0.045f * bScale, 0.08f, 0.10f, 0.14f, 0.92f, 0.15f, 0.85f)
+        }
+
+        // All 12 3D Headgear geometries attached directly to Head bone!
+        drawHeadgearMat(headgear, mHead, bScale, hScale, ar, ag, ab, jr, jg, jb, actorAlpha, accentEmissive, specBoost)
+
+        // --- 3. Left Arm (Shoulder -> Elbow -> Hand) ---
+        copyMat(mLSh, mChest)
+        Matrix.translateM(mLSh, 0, -shHalfW, chestLen - 0.07f * hScale, 0f)
+        applyEuler(mLSh, -pose.lShoulderPitch, 0f, -pose.lShoulderRoll)
+        val jLSh = recordJoint(mLSh, false)
+        recordBone(jChest, jLSh, false)
+        drawPart(GlMeshes.sphere, mLSh, 0f, 0f, 0f, 0.17f * bScale, 0.17f * bScale, 0.17f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cylinder, mLSh, 0f, -upperArmLen, 0f, 0.15f * bScale, upperArmLen, 0.15f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+
+        copyMat(mLEl, mLSh)
+        Matrix.translateM(mLEl, 0, 0f, -upperArmLen, 0f)
+        Matrix.rotateM(mLEl, 0, -pose.lElbowPitch, 1f, 0f, 0f)
+        val jLEl = recordJoint(mLEl, false)
+        recordBone(jLSh, jLEl, false)
+        drawPart(GlMeshes.sphere, mLEl, 0f, 0f, 0f, 0.14f * bScale, 0.14f * bScale, 0.14f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cylinder, mLEl, 0f, -foreArmLen, 0f, 0.13f * bScale, foreArmLen, 0.13f * bScale, jr * 0.92f, jg * 0.92f, jb * 0.92f, actorAlpha, 0f, specBoost)
+
+        copyMat(mLHand, mLEl)
+        Matrix.translateM(mLHand, 0, 0f, -foreArmLen, 0f)
+        Matrix.rotateM(mLHand, 0, -pose.lHandPitch, 1f, 0f, 0f)
+        val jLHand = recordJoint(mLHand, false)
+        recordBone(jLEl, jLHand, false)
+        drawPart(GlMeshes.sphere, mLHand, 0f, -0.04f * hScale, 0f, 0.13f * bScale, 0.14f * bScale, 0.12f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
+
+        // --- 4. Right Arm (Shoulder -> Elbow -> Hand) ---
+        copyMat(mRSh, mChest)
+        Matrix.translateM(mRSh, 0, shHalfW, chestLen - 0.07f * hScale, 0f)
+        applyEuler(mRSh, -pose.rShoulderPitch, 0f, -pose.rShoulderRoll)
+        val jRSh = recordJoint(mRSh, false)
+        recordBone(jChest, jRSh, false)
+        drawPart(GlMeshes.sphere, mRSh, 0f, 0f, 0f, 0.17f * bScale, 0.17f * bScale, 0.17f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cylinder, mRSh, 0f, -upperArmLen, 0f, 0.15f * bScale, upperArmLen, 0.15f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+
+        copyMat(mREl, mRSh)
+        Matrix.translateM(mREl, 0, 0f, -upperArmLen, 0f)
+        Matrix.rotateM(mREl, 0, -pose.rElbowPitch, 1f, 0f, 0f)
+        val jREl = recordJoint(mREl, false)
+        recordBone(jRSh, jREl, false)
+        drawPart(GlMeshes.sphere, mREl, 0f, 0f, 0f, 0.14f * bScale, 0.14f * bScale, 0.14f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cylinder, mREl, 0f, -foreArmLen, 0f, 0.13f * bScale, foreArmLen, 0.13f * bScale, jr * 0.92f, jg * 0.92f, jb * 0.92f, actorAlpha, 0f, specBoost)
+
+        copyMat(mRHand, mREl)
+        Matrix.translateM(mRHand, 0, 0f, -foreArmLen, 0f)
+        Matrix.rotateM(mRHand, 0, -pose.rHandPitch, 1f, 0f, 0f)
+        val jRHand = recordJoint(mRHand, false)
+        recordBone(jREl, jRHand, false)
+        drawPart(GlMeshes.sphere, mRHand, 0f, -0.04f * hScale, 0f, 0.13f * bScale, 0.14f * bScale, 0.12f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
+
+        // --- 5. Left Leg (Hip -> Knee -> Ankle/Foot) ---
+        copyMat(mLHip, mPelvis)
+        Matrix.translateM(mLHip, 0, -hipHalfW, -0.02f * hScale, 0f)
+        applyEuler(mLHip, -pose.lHipPitch, 0f, -pose.lHipRoll)
+        val jLHip = recordJoint(mLHip, false)
+        recordBone(jPelvis, jLHip, false)
+        drawPart(GlMeshes.cylinder, mLHip, 0f, -thighLen, 0f, 0.19f * bScale, thighLen, 0.19f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
+
+        copyMat(mLKnee, mLHip)
+        Matrix.translateM(mLKnee, 0, 0f, -thighLen, 0f)
+        Matrix.rotateM(mLKnee, 0, pose.lKneePitch, 1f, 0f, 0f)
+        val jLKnee = recordJoint(mLKnee, false)
+        recordBone(jLHip, jLKnee, false)
+        drawPart(GlMeshes.sphere, mLKnee, 0f, 0f, 0f, 0.16f * bScale, 0.16f * bScale, 0.16f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cylinder, mLKnee, 0f, -shinLen, 0f, 0.16f * bScale, shinLen, 0.16f * bScale, pr * 0.9f, pg * 0.9f, pb * 0.9f, actorAlpha, 0f, specBoost)
+
+        copyMat(mLAnkle, mLKnee)
+        Matrix.translateM(mLAnkle, 0, 0f, -shinLen, 0f)
+        Matrix.rotateM(mLAnkle, 0, pose.lAnklePitch, 1f, 0f, 0f)
+        val jLAnkle = recordJoint(mLAnkle, false)
+        recordBone(jLKnee, jLAnkle, false)
+        drawPart(GlMeshes.cube, mLAnkle, 0f, -0.04f * hScale, 0.06f * bScale, 0.18f * bScale, 0.09f * hScale, 0.30f * bScale, pr * 0.55f, pg * 0.55f, pb * 0.55f, actorAlpha, 0f, specBoost + 0.12f)
+
+        // --- 6. Right Leg (Hip -> Knee -> Ankle/Foot) ---
+        copyMat(mRHip, mPelvis)
+        Matrix.translateM(mRHip, 0, hipHalfW, -0.02f * hScale, 0f)
+        applyEuler(mRHip, -pose.rHipPitch, 0f, -pose.rHipRoll)
+        val jRHip = recordJoint(mRHip, false)
+        recordBone(jPelvis, jRHip, false)
+        drawPart(GlMeshes.cylinder, mRHip, 0f, -thighLen, 0f, 0.19f * bScale, thighLen, 0.19f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
+
+        copyMat(mRKnee, mRHip)
+        Matrix.translateM(mRKnee, 0, 0f, -thighLen, 0f)
+        Matrix.rotateM(mRKnee, 0, pose.rKneePitch, 1f, 0f, 0f)
+        val jRKnee = recordJoint(mRKnee, false)
+        recordBone(jRHip, jRKnee, false)
+        drawPart(GlMeshes.sphere, mRKnee, 0f, 0f, 0f, 0.16f * bScale, 0.16f * bScale, 0.16f * bScale, pr, pg, pb, actorAlpha, 0f, specBoost)
+        drawPart(GlMeshes.cylinder, mRKnee, 0f, -shinLen, 0f, 0.16f * bScale, shinLen, 0.16f * bScale, pr * 0.9f, pg * 0.9f, pb * 0.9f, actorAlpha, 0f, specBoost)
+
+        copyMat(mRAnkle, mRKnee)
+        Matrix.translateM(mRAnkle, 0, 0f, -shinLen, 0f)
+        Matrix.rotateM(mRAnkle, 0, pose.rAnklePitch, 1f, 0f, 0f)
+        val jRAnkle = recordJoint(mRAnkle, false)
+        recordBone(jRKnee, jRAnkle, false)
+        drawPart(GlMeshes.cube, mRAnkle, 0f, -0.04f * hScale, 0.06f * bScale, 0.18f * bScale, 0.09f * hScale, 0.30f * bScale, pr * 0.55f, pg * 0.55f, pb * 0.55f, actorAlpha, 0f, specBoost + 0.12f)
+
+        // --- 6b. Secondary Physics: Thigh-Responsive Jacket/Coat Hem Flaps (L & R) ---
+        val hemLen = 0.24f * hScale
+        copyMat(mHemL, mPelvis)
+        Matrix.translateM(mHemL, 0, -0.14f * bScale, 0.02f * hScale, 0.11f * bScale)
+        applyEuler(mHemL, -pose.hemPitchL, 0f, pose.cloakSway0 * 0.25f)
+        val jHemL = recordJoint(mHemL, true)
+        recordBone(jPelvis, jHemL, true)
+        drawPart(GlMeshes.cube, mHemL, 0f, -hemLen, 0f, 0.23f * bScale, hemLen, 0.055f * bScale, jr * 0.94f, jg * 0.94f, jb * 0.94f, actorAlpha, 0f, specBoost * 0.7f)
+
+        copyMat(mHemR, mPelvis)
+        Matrix.translateM(mHemR, 0, 0.14f * bScale, 0.02f * hScale, 0.11f * bScale)
+        applyEuler(mHemR, -pose.hemPitchR, 0f, pose.cloakSway0 * 0.25f)
+        val jHemR = recordJoint(mHemR, true)
+        recordBone(jPelvis, jHemR, true)
+        drawPart(GlMeshes.cube, mHemR, 0f, -hemLen, 0f, 0.23f * bScale, hemLen, 0.055f * bScale, jr * 0.94f, jg * 0.94f, jb * 0.94f, actorAlpha, 0f, specBoost * 0.7f)
+
+        // Rear jacket skirt flap for non-cloaked characters
+        if (!hasCloak) {
+            copyMat(mCloak0, mPelvis)
+            Matrix.translateM(mCloak0, 0, 0f, 0.02f * hScale, -0.13f * bScale)
+            applyEuler(mCloak0, (pose.cloakPitch0 * 0.7f + maxOf(pose.hemPitchL, pose.hemPitchR) * 0.22f).coerceIn(-12f, 52f), 0f, pose.cloakSway0 * 0.55f)
+            drawPart(GlMeshes.cube, mCloak0, 0f, -0.25f * hScale, 0f, 0.48f * bScale * (1f + pose.cloakFlare * 0.18f), 0.25f * hScale, 0.06f * bScale, jr * 0.88f, jg * 0.88f, jb * 0.88f, actorAlpha, 0f, specBoost * 0.65f)
+        }
+
+        // --- 7. Secondary Physics: 3-Segment Flowing Cloak Chain with Dynamic Speed Flare ---
+        if (hasCloak) {
+            val segLen = 0.44f * hScale
+            val flareMul = 1f + pose.cloakFlare * 0.30f
+            val cR = ar * 0.72f + jr * 0.28f
+            val cG = ag * 0.72f + jg * 0.28f
+            val cB = ab * 0.72f + jb * 0.28f
+
+            copyMat(mCloak0, mChest)
+            Matrix.translateM(mCloak0, 0, 0f, chestLen - 0.04f * hScale, -0.19f * bScale)
+            applyEuler(mCloak0, pose.cloakPitch0, 0f, pose.cloakSway0)
+            val jC0 = recordJoint(mCloak0, true)
+            recordBone(jChest, jC0, true)
+            drawPart(GlMeshes.cube, mCloak0, 0f, -segLen, 0f, 0.62f * bScale * (1f + pose.cloakFlare * 0.10f), segLen, 0.07f * bScale, cR, cG, cB, actorAlpha, accentEmissive * 0.2f, specBoost * 0.65f)
+
+            copyMat(mCloak1, mCloak0)
+            Matrix.translateM(mCloak1, 0, 0f, -segLen, 0f)
+            applyEuler(mCloak1, pose.cloakPitch1 - pose.cloakPitch0, 0f, pose.cloakSway1 - pose.cloakSway0)
+            val jC1 = recordJoint(mCloak1, true)
+            recordBone(jC0, jC1, true)
+            drawPart(GlMeshes.cube, mCloak1, 0f, -segLen, 0f, 0.70f * bScale * (1f + pose.cloakFlare * 0.20f), segLen, 0.065f * bScale, cR * 0.94f, cG * 0.94f, cB * 0.94f, actorAlpha, accentEmissive * 0.24f, specBoost * 0.6f)
+
+            copyMat(mCloak2, mCloak1)
+            Matrix.translateM(mCloak2, 0, 0f, -segLen, 0f)
+            applyEuler(mCloak2, pose.cloakPitch2 - pose.cloakPitch1, 0f, pose.cloakSway2 - pose.cloakSway1)
+            val jC2 = recordJoint(mCloak2, true)
+            recordBone(jC1, jC2, true)
+            drawPart(GlMeshes.cube, mCloak2, 0f, -segLen * 0.92f, 0f, 0.78f * bScale * flareMul, segLen * 0.92f, 0.055f * bScale, cR * 0.86f, cG * 0.86f, cB * 0.86f, actorAlpha, accentEmissive * (0.28f + pose.clothSpeedResponse * 0.18f), specBoost * 0.55f)
+        }
+
+        // --- 8. Secondary Physics: 3-Segment Fluttering Scarf Chain ---
+        if (hasScarfTail) {
+            val sLen = 0.24f * hScale
+            copyMat(mScarf0, mChest)
+            Matrix.translateM(mScarf0, 0, 0.08f * bScale, chestLen - 0.02f * hScale, -0.21f * bScale)
+            applyEuler(mScarf0, pose.scarfPitch0, 0f, pose.scarfSway0)
+            val jS0 = recordJoint(mScarf0, true)
+            recordBone(jNeck, jS0, true)
+            drawPart(GlMeshes.cube, mScarf0, 0f, -sLen, 0f, 0.16f * bScale, sLen, 0.06f * bScale, ar, ag, ab, actorAlpha, accentEmissive, 0.18f)
+
+            copyMat(mScarf1, mScarf0)
+            Matrix.translateM(mScarf1, 0, 0f, -sLen, 0f)
+            applyEuler(mScarf1, pose.scarfPitch1 - pose.scarfPitch0, 0f, pose.scarfSway1 - pose.scarfSway0)
+            val jS1 = recordJoint(mScarf1, true)
+            recordBone(jS0, jS1, true)
+            drawPart(GlMeshes.cube, mScarf1, 0f, -sLen, 0f, 0.15f * bScale, sLen, 0.055f * bScale, ar, ag, ab, actorAlpha, accentEmissive, 0.18f)
+
+            copyMat(mScarf2, mScarf1)
+            Matrix.translateM(mScarf2, 0, 0f, -sLen, 0f)
+            applyEuler(mScarf2, pose.scarfPitch2 - pose.scarfPitch1, 0f, pose.scarfSway2 - pose.scarfSway1)
+            val jS2 = recordJoint(mScarf2, true)
+            recordBone(jS1, jS2, true)
+            drawPart(GlMeshes.cube, mScarf2, 0f, -sLen * 0.9f, 0f, 0.13f * bScale, sLen * 0.9f, 0.045f * bScale, ar, ag, ab, actorAlpha, accentEmissive * 1.1f, 0.22f)
+        }
+
+        // --- 9. Interactive Toggleable X-Ray 3D Skeleton, Cloth Chain & Foot-Contact Markers ---
+        if (showRigOverlay) {
+            drawRigSkeletonOverlay(isSelected)
+            if (surfaceGrounding) {
+                val lFootSurfY = StageSurfacePhysics.sampleSurfaceHeight(sc, mLAnkle[12], mLAnkle[14], act.y)
+                val rFootSurfY = StageSurfacePhysics.sampleSurfaceHeight(sc, mRAnkle[12], mRAnkle[14], act.y)
+                val lGrounded = abs((mLAnkle[13] - footSoleDrop) - lFootSurfY) < 0.14f
+                val rGrounded = abs((mRAnkle[13] - footSoleDrop) - rFootSurfY) < 0.14f
                 drawMesh(
-                    GlMeshes.cube,
-                    bx - sinF * 0.24f * bScale + cosF * sway,
-                    by + 0.28f * hScale,
-                    bz - cosF * 0.24f * bScale - sinF * sway,
-                    act.facing,
-                    0.66f * bScale,
-                    1.28f * hScale,
-                    0.09f * bScale,
-                    ar * 0.72f + jr * 0.28f,
-                    ag * 0.72f + jg * 0.28f,
-                    ab * 0.72f + jb * 0.28f,
-                    actorAlpha,
-                    accentEmissive * 0.25f,
-                    specBoost * 0.7f,
+                    GlMeshes.disc, mLAnkle[12], lFootSurfY + 0.045f, mLAnkle[14],
+                    0f, 0.34f * bScale, 1f, 0.34f * bScale,
+                    if (lGrounded) 0.06f else 0.13f, if (lGrounded) 0.85f else 0.72f, if (lGrounded) 0.56f else 0.95f, 0.88f, 1f,
+                )
+                drawMesh(
+                    GlMeshes.disc, mRAnkle[12], rFootSurfY + 0.045f, mRAnkle[14],
+                    0f, 0.34f * bScale, 1f, 0.34f * bScale,
+                    if (rGrounded) 0.06f else 0.13f, if (rGrounded) 0.85f else 0.72f, if (rGrounded) 0.56f else 0.95f, 0.88f, 1f,
                 )
             }
-
-            // Optional Fluttering Scarf Tail
-            if (hasScarfTail) {
-                val flutter = sin(time * 5.2f + bz) * 0.16f * bScale
-                drawMesh(
-                    GlMeshes.cube,
-                    bx - sinF * 0.34f * bScale + cosF * flutter,
-                    by + 1.05f * hScale,
-                    bz - cosF * 0.34f * bScale - sinF * flutter,
-                    act.facing + flutter * 35f,
-                    0.18f * bScale,
-                    0.48f * hScale,
-                    0.07f * bScale,
-                    ar, ag, ab,
-                    actorAlpha,
-                    accentEmissive,
-                    0.18f,
-                )
-            }
-
-            // Arms
-            val armUp = act.anim in setOf("wave", "celebrate", "salute", "aim", "fire", "point", "punch")
-            val armHeight = if (armUp) 0.72f else 0.64f
-            val armY = if (armUp) by + 1.52f * hScale else by + 0.92f * hScale
-            val shOffX = cosF * 0.42f * bScale
-            val shOffZ = -sinF * 0.42f * bScale
-            val fwdRaise = if (act.anim in setOf("aim", "fire", "point", "punch")) 0.42f * hScale else 0f
-            drawMesh(GlMeshes.cylinder, bx - shOffX - sinF * stride * 0.4f, by + 0.92f * hScale, bz - shOffZ - cosF * stride * 0.4f, act.facing, 0.16f * bScale, 0.64f * hScale, 0.16f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
-            drawMesh(GlMeshes.cylinder, bx + shOffX + sinF * fwdRaise, armY, bz + shOffZ + cosF * fwdRaise, act.facing, 0.16f * bScale, armHeight * hScale, 0.16f * bScale, jr, jg, jb, actorAlpha, 0f, specBoost)
-
-            // Head
-            val headY = by + 1.84f * hScale
-            drawMesh(GlMeshes.sphere, bx, headY, bz, act.facing, 0.44f * bScale, 0.46f * hScale, 0.44f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
-
-            // Hair crown (visible when no full headgear covers it)
-            if (headgear == "none" || headgear == "cap" || headgear == "beret" || headgear == "crown" || headgear == "hat") {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.10f * hScale, bz - cosF * 0.02f * bScale, act.facing, 0.46f * bScale, 0.28f * hScale, 0.46f * bScale, hr, hg, hb, actorAlpha, 0f, 0.10f)
-            }
-
-            // Beard
-            if (hasBeard) {
-                drawMesh(GlMeshes.cube, bx + sinF * 0.15f * bScale, headY - 0.18f * hScale, bz + cosF * 0.15f * bScale, act.facing, 0.28f * bScale, 0.16f * hScale, 0.18f * bScale, hr, hg, hb, actorAlpha, 0f, 0.06f)
-            }
-
-            // Glasses
-            if (hasGlasses) {
-                val eyeX = bx + sinF * 0.21f * bScale
-                val eyeZ = bz + cosF * 0.21f * bScale
-                val lensOffX = cosF * 0.085f * bScale
-                val lensOffZ = -sinF * 0.085f * bScale
-                drawMesh(GlMeshes.cube, eyeX - lensOffX, headY + 0.02f * hScale, eyeZ - lensOffZ, act.facing, 0.12f * bScale, 0.08f * hScale, 0.05f * bScale, 0.08f, 0.10f, 0.14f, 0.92f, 0.15f, 0.85f)
-                drawMesh(GlMeshes.cube, eyeX + lensOffX, headY + 0.02f * hScale, eyeZ + lensOffZ, act.facing, 0.12f * bScale, 0.08f * hScale, 0.05f * bScale, 0.08f, 0.10f, 0.14f, 0.92f, 0.15f, 0.85f)
-            }
-
-            // 12 distinct 3D Headgear geometries
-            drawHeadgear3D(headgear, bx, headY, bz, act.facing, sinF, cosF, bScale, hScale, ar, ag, ab, jr, jg, jb, actorAlpha, accentEmissive, specBoost)
-        } else {
-            // Fallen horizontal silhouette
-            drawMesh(GlMeshes.cube, bx, act.y + 0.15f, bz, act.facing, 0.56f * bScale, 0.28f * hScale, 1.55f * hScale, jr, jg, jb, actorAlpha, 0f, specBoost)
-            drawMesh(GlMeshes.sphere, bx + sinF * 0.85f * hScale, act.y + 0.25f, bz + cosF * 0.85f * hScale, act.facing, 0.42f * bScale, 0.42f * hScale, 0.42f * bScale, sr, sg, sb, actorAlpha, 0f, 0.08f)
         }
     }
 
-    private fun drawHeadgear3D(
+    private fun drawLivingFace(
+        headMat: FloatArray,
+        pose: CharacterRigPose,
+        bScale: Float,
+        hScale: Float,
+        sr: Float, sg: Float, sb: Float,
+        hr: Float, hg: Float, hb: Float,
+        alpha: Float,
+    ) {
+        val eyeZ = 0.205f * bScale
+        val eyeY = 0.028f * hScale
+        val eyeOffX = 0.082f * bScale
+        val gazeShiftX = pose.eyeGazeX * 0.022f * bScale
+        val gazeShiftY = pose.eyeGazeY * 0.014f * hScale
+        val openScale = (1f - pose.blinkAmount.coerceIn(0f, 1f) * 0.88f).coerceAtLeast(0.12f)
+
+        // Left & Right sclera (whites)
+        drawPart(GlMeshes.sphere, headMat, -eyeOffX, eyeY, eyeZ, 0.075f * bScale, 0.068f * hScale * openScale, 0.032f * bScale, 0.97f, 0.97f, 0.98f, alpha, 0.16f, 0.2f)
+        drawPart(GlMeshes.sphere, headMat, eyeOffX, eyeY, eyeZ, 0.075f * bScale, 0.068f * hScale * openScale, 0.032f * bScale, 0.97f, 0.97f, 0.98f, alpha, 0.16f, 0.2f)
+
+        // Moving pupils tracking gaze target
+        if (pose.blinkAmount < 0.72f) {
+            drawPart(GlMeshes.sphere, headMat, -eyeOffX + gazeShiftX, eyeY + gazeShiftY, eyeZ + 0.014f * bScale, 0.038f * bScale, 0.044f * hScale * openScale, 0.024f * bScale, 0.08f, 0.10f, 0.16f, alpha, 0.05f, 0.65f)
+            drawPart(GlMeshes.sphere, headMat, eyeOffX + gazeShiftX, eyeY + gazeShiftY, eyeZ + 0.014f * bScale, 0.038f * bScale, 0.044f * hScale * openScale, 0.024f * bScale, 0.08f, 0.10f, 0.16f, alpha, 0.05f, 0.65f)
+        } else {
+            // Closed eyelid line on blink peak
+            drawPart(GlMeshes.cube, headMat, -eyeOffX, eyeY, eyeZ + 0.014f * bScale, 0.076f * bScale, 0.014f * hScale, 0.022f * bScale, sr * 0.6f, sg * 0.55f, sb * 0.52f, alpha, 0f, 0.05f)
+            drawPart(GlMeshes.cube, headMat, eyeOffX, eyeY, eyeZ + 0.014f * bScale, 0.076f * bScale, 0.014f * hScale, 0.022f * bScale, sr * 0.6f, sg * 0.55f, sb * 0.52f, alpha, 0f, 0.05f)
+        }
+
+        // Expressive Eyebrows (raise + tilt)
+        val browY = eyeY + (0.068f + pose.browRaise * 0.028f) * hScale
+        val browAng = pose.browTilt * 22f
+        copyMat(mPart, headMat)
+        Matrix.translateM(mPart, 0, -eyeOffX, browY, eyeZ + 0.012f * bScale)
+        Matrix.rotateM(mPart, 0, -browAng, 0f, 0f, 1f)
+        drawPart(GlMeshes.cube, mPart, 0f, 0f, 0f, 0.095f * bScale, 0.020f * hScale, 0.026f * bScale, hr, hg, hb, alpha, 0f, 0.05f)
+
+        copyMat(mPart, headMat)
+        Matrix.translateM(mPart, 0, eyeOffX, browY, eyeZ + 0.012f * bScale)
+        Matrix.rotateM(mPart, 0, browAng, 0f, 0f, 1f)
+        drawPart(GlMeshes.cube, mPart, 0f, 0f, 0f, 0.095f * bScale, 0.020f * hScale, 0.026f * bScale, hr, hg, hb, alpha, 0f, 0.05f)
+
+        // Reactive Mouth (open & smile)
+        val mOpen = pose.mouthOpen.coerceIn(0f, 1f)
+        val mSmile = pose.mouthSmile.coerceIn(-1f, 1f)
+        val mW = (0.10f + mSmile * 0.032f + mOpen * 0.025f) * bScale
+        val mH = (0.020f + mOpen * 0.065f) * hScale
+        val mY = -0.105f * hScale + mSmile * 0.010f * hScale - mOpen * 0.015f * hScale
+        drawPart(GlMeshes.cube, headMat, 0f, mY, eyeZ - 0.008f * bScale, mW, mH, 0.030f * bScale, 0.34f, 0.14f, 0.16f, alpha, 0f, 0.1f)
+    }
+
+    private fun drawHeadgearMat(
         headgear: String,
-        bx: Float, headY: Float, bz: Float,
-        facing: Float, sinF: Float, cosF: Float,
+        headMat: FloatArray,
         bScale: Float, hScale: Float,
         ar: Float, ag: Float, ab: Float,
         jr: Float, jg: Float, jb: Float,
@@ -783,54 +1173,186 @@ class RakanGlRenderer(
     ) {
         when (headgear) {
             "cap" -> {
-                drawMesh(GlMeshes.cylinder, bx, headY + 0.14f * hScale, bz, facing, 0.46f * bScale, 0.16f * hScale, 0.46f * bScale, ar, ag, ab, alpha, accentEmissive * 0.35f, specBoost)
-                drawMesh(GlMeshes.cube, bx + sinF * 0.24f * bScale, headY + 0.12f * hScale, bz + cosF * 0.24f * bScale, facing, 0.34f * bScale, 0.04f * hScale, 0.26f * bScale, ar * 0.85f, ag * 0.85f, ab * 0.85f, alpha, 0f, specBoost)
+                drawPart(GlMeshes.cylinder, headMat, 0f, 0.14f * hScale, 0f, 0.46f * bScale, 0.16f * hScale, 0.46f * bScale, ar, ag, ab, alpha, accentEmissive * 0.35f, specBoost)
+                drawPart(GlMeshes.cube, headMat, 0f, 0.12f * hScale, 0.24f * bScale, 0.34f * bScale, 0.04f * hScale, 0.26f * bScale, ar * 0.85f, ag * 0.85f, ab * 0.85f, alpha, 0f, specBoost)
             }
             "beret" -> {
-                drawMesh(GlMeshes.cylinder, bx - cosF * 0.05f * bScale, headY + 0.18f * hScale, bz + sinF * 0.05f * bScale, facing, 0.50f * bScale, 0.10f * hScale, 0.44f * bScale, ar, ag, ab, alpha, accentEmissive * 0.2f, 0.12f)
+                drawPart(GlMeshes.cylinder, headMat, -0.05f * bScale, 0.18f * hScale, 0f, 0.50f * bScale, 0.10f * hScale, 0.44f * bScale, ar, ag, ab, alpha, accentEmissive * 0.2f, 0.12f)
             }
             "helmet" -> {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.08f * hScale, bz, facing, 0.52f * bScale, 0.38f * hScale, 0.52f * bScale, jr * 0.85f, jg * 0.85f, jb * 0.85f, alpha, 0f, specBoost + 0.25f)
-                drawMesh(GlMeshes.cube, bx, headY + 0.06f * hScale, bz, facing, 0.50f * bScale, 0.07f * hScale, 0.50f * bScale, ar, ag, ab, alpha, accentEmissive, 0.45f)
+                drawPart(GlMeshes.sphere, headMat, 0f, 0.08f * hScale, 0f, 0.52f * bScale, 0.38f * hScale, 0.52f * bScale, jr * 0.85f, jg * 0.85f, jb * 0.85f, alpha, 0f, specBoost + 0.25f)
+                drawPart(GlMeshes.cube, headMat, 0f, 0.06f * hScale, 0f, 0.50f * bScale, 0.07f * hScale, 0.50f * bScale, ar, ag, ab, alpha, accentEmissive, 0.45f)
             }
             "pilot" -> {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.06f * hScale, bz, facing, 0.54f * bScale, 0.44f * hScale, 0.54f * bScale, jr, jg, jb, alpha, 0f, 0.55f)
-                drawMesh(GlMeshes.cube, bx + sinF * 0.20f * bScale, headY + 0.03f * hScale, bz + cosF * 0.20f * bScale, facing, 0.36f * bScale, 0.16f * hScale, 0.14f * bScale, ar, ag, ab, 0.92f, accentEmissive.coerceAtLeast(0.45f), 0.9f)
+                drawPart(GlMeshes.sphere, headMat, 0f, 0.06f * hScale, 0f, 0.54f * bScale, 0.44f * hScale, 0.54f * bScale, jr, jg, jb, alpha, 0f, 0.55f)
+                drawPart(GlMeshes.cube, headMat, 0f, 0.03f * hScale, 0.20f * bScale, 0.36f * bScale, 0.16f * hScale, 0.14f * bScale, ar, ag, ab, 0.92f, accentEmissive.coerceAtLeast(0.45f), 0.9f)
             }
             "turban" -> {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.18f * hScale, bz, facing, 0.58f * bScale, 0.34f * hScale, 0.58f * bScale, ar, ag, ab, alpha, accentEmissive * 0.15f, 0.08f)
-                drawMesh(GlMeshes.cylinder, bx, headY + 0.12f * hScale, bz, facing, 0.56f * bScale, 0.12f * hScale, 0.56f * bScale, 0.94f, 0.92f, 0.88f, alpha, 0f, 0.08f)
+                drawPart(GlMeshes.sphere, headMat, 0f, 0.18f * hScale, 0f, 0.58f * bScale, 0.34f * hScale, 0.58f * bScale, ar, ag, ab, alpha, accentEmissive * 0.15f, 0.08f)
+                drawPart(GlMeshes.cylinder, headMat, 0f, 0.12f * hScale, 0f, 0.56f * bScale, 0.12f * hScale, 0.56f * bScale, 0.94f, 0.92f, 0.88f, alpha, 0f, 0.08f)
             }
             "keffiyeh" -> {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.14f * hScale, bz, facing, 0.50f * bScale, 0.32f * hScale, 0.50f * bScale, 0.95f, 0.94f, 0.90f, alpha, 0f, 0.06f)
-                drawMesh(GlMeshes.cube, bx - sinF * 0.16f * bScale, headY - 0.10f * hScale, bz - cosF * 0.16f * bScale, facing, 0.44f * bScale, 0.42f * hScale, 0.14f * bScale, 0.92f, 0.90f, 0.86f, alpha, 0f, 0.06f)
-                drawMesh(GlMeshes.cylinder, bx, headY + 0.18f * hScale, bz, facing, 0.49f * bScale, 0.07f * hScale, 0.49f * bScale, 0.08f, 0.08f, 0.10f, alpha, 0f, 0.15f)
+                drawPart(GlMeshes.sphere, headMat, 0f, 0.14f * hScale, 0f, 0.50f * bScale, 0.32f * hScale, 0.50f * bScale, 0.95f, 0.94f, 0.90f, alpha, 0f, 0.06f)
+                drawPart(GlMeshes.cube, headMat, 0f, -0.10f * hScale, -0.16f * bScale, 0.44f * bScale, 0.42f * hScale, 0.14f * bScale, 0.92f, 0.90f, 0.86f, alpha, 0f, 0.06f)
+                drawPart(GlMeshes.cylinder, headMat, 0f, 0.18f * hScale, 0f, 0.49f * bScale, 0.07f * hScale, 0.49f * bScale, 0.08f, 0.08f, 0.10f, alpha, 0f, 0.15f)
             }
             "hijab" -> {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.04f * hScale, bz - cosF * 0.04f * bScale, facing, 0.52f * bScale, 0.48f * hScale, 0.50f * bScale, ar, ag, ab, alpha, accentEmissive * 0.15f, 0.08f)
-                drawMesh(GlMeshes.cube, bx - sinF * 0.06f * bScale, headY - 0.32f * hScale, bz - cosF * 0.06f * bScale, facing, 0.56f * bScale, 0.24f * hScale, 0.40f * bScale, ar, ag, ab, alpha, accentEmissive * 0.1f, 0.08f)
+                drawPart(GlMeshes.sphere, headMat, 0f, 0.04f * hScale, -0.04f * bScale, 0.52f * bScale, 0.48f * hScale, 0.50f * bScale, ar, ag, ab, alpha, accentEmissive * 0.15f, 0.08f)
+                drawPart(GlMeshes.cube, headMat, 0f, -0.32f * hScale, -0.06f * bScale, 0.56f * bScale, 0.24f * hScale, 0.40f * bScale, ar, ag, ab, alpha, accentEmissive * 0.1f, 0.08f)
             }
             "hood" -> {
-                drawMesh(GlMeshes.sphere, bx, headY + 0.06f * hScale, bz - cosF * 0.06f * bScale, facing, 0.55f * bScale, 0.48f * hScale, 0.55f * bScale, jr * 0.9f, jg * 0.9f, jb * 0.9f, alpha, 0f, 0.10f)
-                drawMesh(GlMeshes.cone, bx - sinF * 0.14f * bScale, headY + 0.02f * hScale, bz - cosF * 0.14f * bScale, facing, 0.48f * bScale, 0.42f * hScale, 0.48f * bScale, ar * 0.35f + jr * 0.65f, ag * 0.35f + jg * 0.65f, ab * 0.35f + jb * 0.65f, alpha, accentEmissive * 0.25f, 0.10f)
+                drawPart(GlMeshes.sphere, headMat, 0f, 0.06f * hScale, -0.06f * bScale, 0.55f * bScale, 0.48f * hScale, 0.55f * bScale, jr * 0.9f, jg * 0.9f, jb * 0.9f, alpha, 0f, 0.10f)
+                drawPart(GlMeshes.cone, headMat, 0f, 0.02f * hScale, -0.14f * bScale, 0.48f * bScale, 0.42f * hScale, 0.48f * bScale, ar * 0.35f + jr * 0.65f, ag * 0.35f + jg * 0.65f, ab * 0.35f + jb * 0.65f, alpha, accentEmissive * 0.25f, 0.10f)
             }
             "crown" -> {
-                drawMesh(GlMeshes.cylinder, bx, headY + 0.16f * hScale, bz, facing, 0.46f * bScale, 0.14f * hScale, 0.46f * bScale, ar, ag, ab, alpha, accentEmissive.coerceAtLeast(0.32f), 0.92f)
+                drawPart(GlMeshes.cylinder, headMat, 0f, 0.16f * hScale, 0f, 0.46f * bScale, 0.14f * hScale, 0.46f * bScale, ar, ag, ab, alpha, accentEmissive.coerceAtLeast(0.32f), 0.92f)
                 for (i in 0..3) {
-                    val ang = Math.toRadians((facing + i * 90f).toDouble()).toFloat()
-                    drawMesh(GlMeshes.cone, bx + sin(ang) * 0.18f * bScale, headY + 0.28f * hScale, bz + cos(ang) * 0.18f * bScale, facing, 0.11f * bScale, 0.18f * hScale, 0.11f * bScale, 1f, 0.84f, 0.22f, alpha, accentEmissive.coerceAtLeast(0.38f), 0.95f)
+                    val ang = Math.toRadians((i * 90f).toDouble()).toFloat()
+                    drawPart(GlMeshes.cone, headMat, sin(ang) * 0.18f * bScale, 0.28f * hScale, cos(ang) * 0.18f * bScale, 0.11f * bScale, 0.18f * hScale, 0.11f * bScale, 1f, 0.84f, 0.22f, alpha, accentEmissive.coerceAtLeast(0.38f), 0.95f)
                 }
             }
             "knight" -> {
-                drawMesh(GlMeshes.cylinder, bx, headY - 0.12f * hScale, bz, facing, 0.50f * bScale, 0.46f * hScale, 0.50f * bScale, 0.62f, 0.67f, 0.72f, alpha, 0f, 0.85f)
-                drawMesh(GlMeshes.cube, bx + sinF * 0.22f * bScale, headY + 0.04f * hScale, bz + cosF * 0.22f * bScale, facing, 0.34f * bScale, 0.06f * hScale, 0.10f * bScale, 0.06f, 0.07f, 0.09f, alpha, 0f, 0.3f)
-                drawMesh(GlMeshes.cube, bx - sinF * 0.05f * bScale, headY + 0.32f * hScale, bz - cosF * 0.05f * bScale, facing, 0.10f * bScale, 0.22f * hScale, 0.42f * bScale, ar, ag, ab, alpha, accentEmissive * 0.55f, 0.2f)
+                drawPart(GlMeshes.cylinder, headMat, 0f, -0.12f * hScale, 0f, 0.50f * bScale, 0.46f * hScale, 0.50f * bScale, 0.62f, 0.67f, 0.72f, alpha, 0f, 0.85f)
+                drawPart(GlMeshes.cube, headMat, 0f, 0.04f * hScale, 0.22f * bScale, 0.34f * bScale, 0.06f * hScale, 0.10f * bScale, 0.06f, 0.07f, 0.09f, alpha, 0f, 0.3f)
+                drawPart(GlMeshes.cube, headMat, 0f, 0.32f * hScale, -0.05f * bScale, 0.10f * bScale, 0.22f * hScale, 0.42f * bScale, ar, ag, ab, alpha, accentEmissive * 0.55f, 0.2f)
             }
             "hat" -> {
-                drawMesh(GlMeshes.cylinder, bx, headY + 0.14f * hScale, bz, facing, 0.78f * bScale, 0.04f * hScale, 0.78f * bScale, ar, ag, ab, alpha, 0f, 0.08f)
-                drawMesh(GlMeshes.cylinder, bx, headY + 0.17f * hScale, bz, facing, 0.46f * bScale, 0.20f * hScale, 0.46f * bScale, ar * 0.88f, ag * 0.88f, ab * 0.88f, alpha, 0f, 0.08f)
+                drawPart(GlMeshes.cylinder, headMat, 0f, 0.14f * hScale, 0f, 0.78f * bScale, 0.04f * hScale, 0.78f * bScale, ar, ag, ab, alpha, 0f, 0.08f)
+                drawPart(GlMeshes.cylinder, headMat, 0f, 0.17f * hScale, 0f, 0.46f * bScale, 0.20f * hScale, 0.46f * bScale, ar * 0.88f, ag * 0.88f, ab * 0.88f, alpha, 0f, 0.08f)
             }
         }
+    }
+
+    private fun drawRigSkeletonOverlay(isSelected: Boolean) {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        val boneAlpha = if (isSelected) 0.94f else 0.62f
+        val thick = if (isSelected) 0.042f else 0.030f
+        val jSize = if (isSelected) 0.092f else 0.068f
+
+        for (i in 0 until rigBoneCount) {
+            val a = rigBoneFrom[i]
+            val b = rigBoneTo[i]
+            val cloth = rigBoneIsCloth[i]
+            val r = if (cloth) 0.66f else 0.13f
+            val g = if (cloth) 0.33f else 0.84f
+            val bl = if (cloth) 0.97f else 0.95f
+            drawBoneSegmentWorld(
+                rigJointX[a], rigJointY[a], rigJointZ[a],
+                rigJointX[b], rigJointY[b], rigJointZ[b],
+                thick, r, g, bl, boneAlpha,
+            )
+        }
+        for (i in 0 until rigJointCount) {
+            val cloth = rigJointIsCloth[i]
+            val r = if (cloth) 0.82f else 1.0f
+            val g = if (cloth) 0.45f else 0.69f
+            val bl = if (cloth) 1.0f else 0.05f
+            drawMesh(
+                GlMeshes.sphere,
+                rigJointX[i], rigJointY[i], rigJointZ[i],
+                0f, jSize, jSize, jSize,
+                r, g, bl, boneAlpha, 1f, 0f,
+            )
+        }
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    }
+
+    private fun drawBoneSegmentWorld(
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        thickness: Float,
+        r: Float, g: Float, b: Float, a: Float,
+    ) {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val dz = z1 - z0
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len < 0.005f) return
+
+        val ny = (dy / len).coerceIn(-1f, 1f)
+        Matrix.setIdentityM(mBone, 0)
+        Matrix.translateM(mBone, 0, x0, y0, z0)
+        // Rotate unit +Y vector onto (dx, dy, dz)/len via cross((0,1,0), dir) = (dz, 0, -dx)
+        val ax = dz / len
+        val az = -dx / len
+        val crossLen = sqrt(ax * ax + az * az)
+        if (crossLen > 0.0005f) {
+            val angleDeg = (acos(ny.toDouble()) * 180.0 / PI).toFloat()
+            Matrix.rotateM(mBone, 0, angleDeg, ax / crossLen, 0f, az / crossLen)
+        } else if (ny < 0f) {
+            Matrix.rotateM(mBone, 0, 180f, 1f, 0f, 0f)
+        }
+        Matrix.scaleM(mBone, 0, thickness, len, thickness)
+        drawMeshMat(GlMeshes.cylinder, mBone, r, g, b, a, 1f, 0f)
+    }
+
+    private fun recordJoint(mat: FloatArray, isCloth: Boolean): Int {
+        val idx = rigJointCount
+        if (idx >= rigJointX.size) return idx - 1
+        rigJointX[idx] = mat[12]
+        rigJointY[idx] = mat[13]
+        rigJointZ[idx] = mat[14]
+        rigJointIsCloth[idx] = isCloth
+        rigJointCount++
+        return idx
+    }
+
+    private fun recordBone(fromIdx: Int, toIdx: Int, isCloth: Boolean) {
+        if (rigBoneCount >= rigBoneFrom.size || fromIdx < 0 || toIdx < 0) return
+        rigBoneFrom[rigBoneCount] = fromIdx
+        rigBoneTo[rigBoneCount] = toIdx
+        rigBoneIsCloth[rigBoneCount] = isCloth
+        rigBoneCount++
+    }
+
+    private fun copyMat(dst: FloatArray, src: FloatArray) {
+        System.arraycopy(src, 0, dst, 0, 16)
+    }
+
+    private fun applyEuler(mat: FloatArray, pitchX: Float, yawY: Float, rollZ: Float) {
+        if (yawY != 0f) Matrix.rotateM(mat, 0, yawY, 0f, 1f, 0f)
+        if (pitchX != 0f) Matrix.rotateM(mat, 0, pitchX, 1f, 0f, 0f)
+        if (rollZ != 0f) Matrix.rotateM(mat, 0, rollZ, 0f, 0f, 1f)
+    }
+
+    private fun drawPart(
+        mesh: GlMesh,
+        parentMat: FloatArray,
+        ox: Float, oy: Float, oz: Float,
+        sx: Float, sy: Float, sz: Float,
+        r: Float, g: Float, b: Float, a: Float,
+        emissive: Float,
+        specStrength: Float = 0.12f,
+    ) {
+        copyMat(tempMatrix, parentMat)
+        if (ox != 0f || oy != 0f || oz != 0f) Matrix.translateM(tempMatrix, 0, ox, oy, oz)
+        Matrix.scaleM(tempMatrix, 0, sx, sy, sz)
+        drawMeshMat(mesh, tempMatrix, r, g, b, a, emissive, specStrength)
+    }
+
+    private fun drawMeshMat(
+        mesh: GlMesh,
+        mat: FloatArray,
+        r: Float, g: Float, b: Float, a: Float,
+        emissive: Float,
+        specStrength: Float = 0.12f,
+    ) {
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, mat, 0)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(uModel, 1, false, mat, 0)
+        GLES20.glUniform4f(uColor, r, g, b, a)
+        GLES20.glUniform1f(uEmissive, emissive)
+        GLES20.glUniform1f(uSpecStrength, specStrength)
+
+        val buf = mesh.buffer
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 24, buf)
+        buf.position(3)
+        GLES20.glEnableVertexAttribArray(aNormal)
+        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, 24, buf)
+
+        GLES20.glDrawArrays(mesh.drawMode, 0, mesh.vertexCount)
     }
 
     private fun drawVehicle3D(act: EvaluatedActor, scale: Float, time: Float) {

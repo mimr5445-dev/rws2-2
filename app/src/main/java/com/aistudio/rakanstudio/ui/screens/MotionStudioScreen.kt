@@ -100,6 +100,7 @@ fun MotionStudioScreen(
             showGrid = state.showGrid,
             showVfxOverlay = state.showVfxOverlay,
             showFireOverlay = state.showFireOverlay,
+            showRigOverlay = state.showRigOverlay,
             sunElevation = state.sunElevation,
             sunAzimuth = state.sunAzimuth,
             stageRig = (frame.activeShot ?: shots.find { it.id == state.focusedShotId } ?: shots.firstOrNull())?.lighting?.stageRig,
@@ -350,6 +351,15 @@ fun MotionStudioScreen(
                         onClick = { viewModel.toggleGrid() },
                     )
                     ToolRailIcon(
+                        icon = Icons.Outlined.AccessibilityNew,
+                        contentDescription = stringResource(R.string.cd_rig_overlay),
+                        selected = state.showRigOverlay,
+                        inactiveTint = AccentPurple,
+                        activeTint = ObsidianNight,
+                        activeBg = CyanBright,
+                        onClick = { viewModel.toggleRigOverlay() },
+                    )
+                    ToolRailIcon(
                         icon = Icons.Outlined.Palette,
                         contentDescription = stringResource(R.string.cd_appearance),
                         selected = state.activeDrawer == StudioDrawerTab.INSPECTOR &&
@@ -417,7 +427,9 @@ fun MotionStudioScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.Start)
-                        .padding(start = 12.dp, bottom = 10.dp),
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -468,6 +480,30 @@ fun MotionStudioScreen(
                             )
                         }
                     }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AccentPurpleBg,
+                        border = BorderStroke(1.dp, AccentPurple.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { viewModel.openSmartMotion(selectedMember.id) }
+                            .testTag("studio_quick_smart_motion_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Outlined.Hub, contentDescription = "محرك الدومينو الذكي", tint = AccentPurple, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "الحركة الذكية",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = AccentPurple,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -501,10 +537,10 @@ fun MotionStudioScreen(
                                     StudioDrawerTab.SCENE -> "هيكل المشهد والكاميرات"
                                     StudioDrawerTab.ASSETS -> "خزينة الأصول والاستيراد"
                                     StudioDrawerTab.CHARACTERS -> "الشخصيات والسيناريوهات"
-                                    StudioDrawerTab.INSPECTOR -> if (state.inspectorSubTab == com.aistudio.rakanstudio.ui.viewmodel.InspectorSubTab.MATERIAL) {
-                                        "ألوان ومظهر الشخصية 3D"
-                                    } else {
-                                        "المفتش والتحويل والأنيميشن"
+                                    StudioDrawerTab.INSPECTOR -> when (state.inspectorSubTab) {
+                                        com.aistudio.rakanstudio.ui.viewmodel.InspectorSubTab.MATERIAL -> "ألوان ومظهر الشخصية 3D"
+                                        com.aistudio.rakanstudio.ui.viewmodel.InspectorSubTab.MOTION -> "محرك الدومينو والهيكل العظمي"
+                                        else -> "المفتش والتحويل والأنيميشن"
                                     }
                                     StudioDrawerTab.NONE -> ""
                                 },

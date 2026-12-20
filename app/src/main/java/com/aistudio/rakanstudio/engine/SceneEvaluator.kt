@@ -7,6 +7,7 @@ import com.aistudio.rakanstudio.data.model.ShotDefinition
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 data class EvaluatedActor(
@@ -19,6 +20,13 @@ data class EvaluatedActor(
     val emotion: String,
     val progress: Float,
     val isMoving: Boolean,
+    val prevAnim: String? = null,
+    val animBlend: Float = 1f,
+    val moveSpeed: Float = 0f,
+    val turnVelocity: Float = 0f,
+    val lookAtDeltaYaw: Float = 0f,
+    val groundY: Float = 0f,
+    val activeClipId: String? = null,
 )
 
 data class ActiveFireEffect(
@@ -59,19 +67,8 @@ data class EvaluatedFrame(
 )
 
 object SceneEvaluator {
-    private fun applyEasing(t: Float, easing: String?): Float {
-        val u = t.coerceIn(0f, 1f)
-        return when (easing) {
-            "easeIn" -> u * u
-            "easeOut" -> 1f - (1f - u) * (1f - u)
-            "easeInOut" -> if (u < 0.5f) 2f * u * u else 1f - (-2f * u + 2f) * (-2f * u + 2f) / 2f
-            "spring" -> {
-                val c = 1f - cos(u * PI.toFloat() * 1.15f)
-                (c * (1f + 0.1f * sin(u * PI.toFloat() * 2f))).coerceIn(0f, 1.08f)
-            }
-            else -> u
-        }
-    }
+    private fun applyEasing(t: Float, easing: String?): Float =
+        TransitionCurveCatalog.evaluate(t, easing)
 
     fun evaluate(scenario: MotionScenario, time: Float): EvaluatedFrame {
         val sorted = scenario.events.sortedBy { it.t }
@@ -100,6 +97,7 @@ object SceneEvaluator {
 
         val activeFires = mutableListOf<ActiveFireEffect>()
         val activeVfx = mutableListOf<ActiveVfxEffect>()
+        val explicitLookTargets = mutableMapOf<String, String>()
 
         // Pass 1: apply position & state progression up to current time
         for (ev in sorted) {
@@ -117,18 +115,39 @@ object SceneEvaluator {
                     val nz = prev.z + (endZ - prev.z) * p
                     val dx = endX - prev.x
                     val dz = endZ - prev.z
+                    val dist = hypot(dx, dz)
                     val facing = if (dx * dx + dz * dz > 0.01f) {
                         (atan2(dx, dz) * 180f / PI.toFloat())
                     } else prev.facing
+                    val turnDelta = DominoMotionEngine.angleDeltaDeg(facing, prev.facing)
                     val moving = rawP < 1f
+                    val nextAnim = if (moving) (ev.speed ?: "walk") else prev.anim
+                    val blendInDur = (ev.blendIn ?: 0.28f).coerceAtLeast(0.05f)
+                    val blendOutDur = (ev.blendOut ?: 0.24f).coerceAtLeast(0.05f)
+                    val weight = (ev.layerWeight ?: 1f).coerceIn(0.05f, 1f)
+                    val rawBlendIn = ((time - ev.t) / blendInDur).coerceIn(0f, 1f)
+                    val rawBlendOut = (((ev.t + dur) - time) / blendOutDur).coerceIn(0f, 1f)
+                    val envelope = minOf(rawBlendIn, rawBlendOut)
+                    val blend = if (moving) (applyEasing(envelope, ev.easing) * weight).coerceIn(0f, 1f) else 1f
+                    val prevAnimName = if (moving && prev.anim != nextAnim) prev.anim else prev.prevAnim
+                    val eps = 0.02f
+                    val pNext = applyEasing((rawP + eps).coerceIn(0f, 1f), ev.easing)
+                    val dpDt = ((pNext - p) / (eps * dur)).coerceAtLeast(0f)
+                    val speedMps = if (moving) (dist * dpDt).coerceIn(0f, 16f) else 0f
+                    val turnVel = if (moving) (turnDelta * dpDt).coerceIn(-180f, 180f) else 0f
                     actorState[actorId] = prev.copy(
                         x = nx,
                         z = nz,
                         facing = facing,
-                        anim = if (moving) (ev.speed ?: "walk") else prev.anim,
+                        anim = nextAnim,
                         emotion = ev.emotion ?: prev.emotion,
                         progress = if (moving) rawP else 0f,
                         isMoving = moving,
+                        prevAnim = prevAnimName,
+                        animBlend = blend,
+                        moveSpeed = speedMps,
+                        turnVelocity = turnVel,
+                        activeClipId = if (moving) ev.id else prev.activeClipId,
                     )
                 }
                 "vehicle_move" -> {
@@ -145,16 +164,24 @@ object SceneEvaluator {
                     val nz = prev.z + (endZ - prev.z) * p
                     val dx = endX - prev.x
                     val dz = endZ - prev.z
+                    val dist = hypot(dx, dz)
                     val facing = if (dx * dx + dz * dz > 0.01f) {
                         (atan2(dx, dz) * 180f / PI.toFloat())
                     } else prev.facing
+                    val turnDelta = DominoMotionEngine.angleDeltaDeg(facing, prev.facing)
+                    val moving = rawP < 1f
+                    val eps = 0.02f
+                    val pNext = applyEasing((rawP + eps).coerceIn(0f, 1f), ev.easing)
+                    val dpDt = ((pNext - p) / (eps * dur)).coerceAtLeast(0f)
                     actorState[actorId] = prev.copy(
                         x = nx,
                         y = ny,
                         z = nz,
                         facing = facing,
-                        isMoving = rawP < 1f,
-                        progress = if (rawP < 1f) rawP else 0f,
+                        isMoving = moving,
+                        progress = if (moving) rawP else 0f,
+                        moveSpeed = if (moving) (dist * dpDt).coerceIn(0f, 22f) else 0f,
+                        turnVelocity = if (moving) (turnDelta * dpDt).coerceIn(-180f, 180f) else 0f,
                     )
                 }
                 "action" -> {
@@ -164,15 +191,30 @@ object SceneEvaluator {
                     if (time <= ev.t + dur) {
                         val p = ((time - ev.t) / dur).coerceIn(0f, 1f)
                         val lookFacing = ev.lookAt?.let { targetId ->
+                            explicitLookTargets[actorId] = targetId
                             actorState[targetId]?.let { tgt ->
                                 atan2(tgt.x - prev.x, tgt.z - prev.z) * 180f / PI.toFloat()
                             }
                         } ?: prev.facing
+                        val nextAnim = ev.anim ?: "idle"
+                        val blendInDur = (ev.blendIn ?: 0.28f).coerceAtLeast(0.05f)
+                        val blendOutDur = (ev.blendOut ?: 0.24f).coerceAtLeast(0.05f)
+                        val weight = (ev.layerWeight ?: 1f).coerceIn(0.05f, 1f)
+                        val rawBlendIn = ((time - ev.t) / blendInDur).coerceIn(0f, 1f)
+                        val rawBlendOut = (((ev.t + dur) - time) / blendOutDur).coerceIn(0f, 1f)
+                        val envelope = minOf(rawBlendIn, rawBlendOut)
+                        val blend = (applyEasing(envelope, ev.easing) * weight).coerceIn(0f, 1f)
+                        val prevAnimName = if (prev.anim != nextAnim) prev.anim else prev.prevAnim
+                        val turnDelta = DominoMotionEngine.angleDeltaDeg(lookFacing, prev.facing)
                         actorState[actorId] = prev.copy(
-                            anim = ev.anim ?: "idle",
+                            anim = nextAnim,
                             emotion = ev.emotion ?: prev.emotion,
                             facing = lookFacing,
                             progress = p,
+                            prevAnim = prevAnimName,
+                            animBlend = blend,
+                            turnVelocity = (turnDelta / dur).coerceIn(-90f, 90f),
+                            activeClipId = ev.id,
                         )
                     } else if (ev.emotion != null) {
                         actorState[actorId] = prev.copy(emotion = ev.emotion)
@@ -193,6 +235,52 @@ object SceneEvaluator {
                     }
                 }
             }
+        }
+
+        // Compute natural look-at yaw deltas for living gaze & head tracking
+        val snapshotActors = actorState.toMap()
+        for ((id, act) in snapshotActors) {
+            if (act.member.kind != "character") continue
+            val explicitId = explicitLookTargets[id]
+            val target = if (explicitId != null) {
+                snapshotActors[explicitId]
+            } else {
+                // Subtle natural attention toward nearest other character within 9m
+                snapshotActors.values
+                    .filter { it.member.id != id && it.member.kind == "character" && it.member.visible != false }
+                    .minByOrNull { hypot(it.x - act.x, it.z - act.z) }
+                    ?.takeIf { hypot(it.x - act.x, it.z - act.z) < 9f }
+            }
+            if (target != null) {
+                val delta = DominoMotionEngine.computeLookDeltaYaw(
+                    fromX = act.x,
+                    fromZ = act.z,
+                    facingDeg = act.facing,
+                    targetX = target.x,
+                    targetZ = target.z,
+                )
+                val scaled = if (explicitId != null) delta else delta.coerceIn(-36f, 36f) * 0.55f
+                actorState[id] = act.copy(lookAtDeltaYaw = scaled)
+            }
+        }
+
+        // Compute exact surface grounding elevation beneath every grounded actor
+        for ((id, act) in actorState.toMap()) {
+            val isFlying = act.member.kind == "vehicle" && (act.member.y ?: 0f) > 1.2f
+            if (isFlying) continue
+            val groundY = StageSurfacePhysics.sampleSurfaceHeight(
+                scenario = scenario,
+                x = act.x,
+                z = act.z,
+                actorBaseY = act.y,
+            )
+            val grounded = act.member.smartRig?.surfaceGrounding ?: true
+            val resolvedY = if (grounded && act.member.kind == "character") {
+                maxOf(act.y, groundY)
+            } else {
+                act.y
+            }
+            actorState[id] = act.copy(y = resolvedY, groundY = groundY)
         }
 
         // Pass 2: active fire & VFX overlays
