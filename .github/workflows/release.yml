@@ -182,7 +182,7 @@ jobs:
           {
             echo ""
             echo "- alias: \`$ALIAS\`"
-            echo "- key algorithm/type: $(keytool -list -keystore "$KS_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" 2>/dev/null | awk -F', ' 'NR==2 {print $1}')"
+            echo "- signature algorithm: $(keytool -list -v -keystore "$KS_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" 2>/dev/null | awk -F': ' '/Signature algorithm name/ {print $2}' | head -1)"
             echo "- certificate SHA-256: \`$CERT_SHA\`"
           } >> "$REPORT"
 
@@ -248,11 +248,16 @@ jobs:
             echo "::error::APK signature verification failed"
             exit 1
           fi
-          APK_CERT=$("$BT/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest/ {print $2}' | head -1)
-          if [ -n "${SIGNING_CERT_SHA256:-}" ] && [ "$(echo "$APK_CERT" | tr -d ':' | tr 'A-F' 'a-f')" != "$(echo "$SIGNING_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')" ]; then
-            echo "::error::APK is not signed by the configured permanent key"
+          APK_CERT=$("$BT/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest/ {print $NF}' | head -1)
+          NORM_APK=$(echo "$APK_CERT" | tr -d ': ' | tr 'A-F' 'a-f')
+          NORM_KEY=$(echo "${SIGNING_CERT_SHA256:-}" | tr -d ': ' | tr 'A-F' 'a-f')
+          echo "apk cert: $APK_CERT"
+          echo "key cert: ${SIGNING_CERT_SHA256:-<none>}"
+          if [ -n "$NORM_KEY" ] && [ "$NORM_APK" != "$NORM_KEY" ]; then
+            echo "::error::APK is not signed by the configured permanent key ($NORM_APK != $NORM_KEY)"
             exit 1
           fi
+          echo "signature matches the permanent release key ✓"
 
           "$BT/aapt2" dump badging "$APK" > dist/badging.txt 2>&1 || true
           head -3 dist/badging.txt
