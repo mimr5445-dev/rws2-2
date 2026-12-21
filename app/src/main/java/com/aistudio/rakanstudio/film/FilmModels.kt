@@ -170,6 +170,58 @@ data class SoldierState(
     val hitFlash: Float,
     val wounded: Boolean,
     val pose: SoldierPose,
+    val surfaceLabel: String = "الأرضية",
+    val coverPropId: String? = null,
+    val coverPropLabel: String? = null,
+    val coverDistCm: Float = 99f,
+    val coverNormalX: Float = 0f,
+    val coverNormalZ: Float = 0f,
+    val footLeftY: Float = 0f,
+    val footRightY: Float = 0f,
+    val blastImpulse: Float = 0f,
+    val alive: Boolean = true,
+) {
+    val inCover: Boolean get() = coverPropId != null && coverDistCm <= 12f
+}
+
+enum class FactionFilter(val label: String) {
+    ALL("الكل (10)"),
+    RED("الأحمر (5)"),
+    BLUE("الأزرق (5)"),
+}
+
+enum class SoldierActionOverride(val label: String, val action: SoldierAction?) {
+    FILM("حركة الفيلم", null),
+    WALK("مشي", SoldierAction.WALK),
+    RUN("ركض", SoldierAction.RUN),
+    COVER("ساتر", SoldierAction.CROUCH_COVER),
+    FIRE("تصويب", SoldierAction.AIM_FIRE),
+    ROLL("تدحرج", SoldierAction.ROLL_EVADE),
+    DUEL("مبارزة", SoldierAction.DUEL_CLASH),
+    FALL("سقوط", SoldierAction.FALL_DOWN),
+}
+
+fun SoldierAction.arabicLabel(): String = when (this) {
+    SoldierAction.IDLE_ALERT -> "استعداد"
+    SoldierAction.WALK -> "مشي"
+    SoldierAction.RUN -> "ركض سريع"
+    SoldierAction.CROUCH_COVER -> "اتخاذ ساتر"
+    SoldierAction.AIM_FIRE -> "تصويب وإطلاق"
+    SoldierAction.HIT_STAGGER -> "تأثر بضربة"
+    SoldierAction.FALL_DOWN -> "سقوط / إصابة"
+    SoldierAction.ROLL_EVADE -> "تدحرج ومراوغة"
+    SoldierAction.EVAC_DRAG -> "إخلاء مصاب"
+    SoldierAction.DUEL_CLASH -> "مبارزة قريبة"
+    SoldierAction.FINAL_STAND -> "وقفة ختامية"
+}
+
+data class FilmRigVisualOptions(
+    val showSkeletonOverlay: Boolean = false,
+    val showCoverAndPhysics: Boolean = false,
+    val showFactionRings: Boolean = true,
+    val factionFilter: FactionFilter = FactionFilter.ALL,
+    val selectedSoldierId: String? = null,
+    val actionOverride: SoldierActionOverride = SoldierActionOverride.FILM,
 )
 
 data class AabbObstacle(

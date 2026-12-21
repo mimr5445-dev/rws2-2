@@ -273,8 +273,23 @@ class BattleCombatSystem(
         return wps.last().x to wps.last().z
     }
 
-    fun evaluateSoldiers(timeSec: Float): List<SoldierState> {
-        return characters.allSoldiers.map { spec ->
+    fun evaluateSoldiers(
+        timeSec: Float,
+        selectedSoldierId: String? = null,
+        actionOverride: SoldierActionOverride = SoldierActionOverride.FILM,
+    ): List<SoldierState> {
+        data class RawSoldier(
+            val spec: SoldierSpec,
+            var x: Float,
+            var z: Float,
+            val yaw: Float,
+            val speed: Float,
+            val action: SoldierAction,
+            val firingAmt: Float,
+            val wounded: Boolean,
+        )
+
+        val raws = characters.allSoldiers.map { spec ->
             val wps = tracks[spec.id] ?: emptyList()
             var prev = wps.first()
             var next = wps.last()
@@ -290,8 +305,7 @@ class BattleCombatSystem(
             val u = FilmRng.smoothstep(rawU)
             val rx = FilmRng.lerp(prev.x, next.x, u)
             val rz = FilmRng.lerp(prev.z, next.z, u)
-            val (px, pz) = sceneManager.resolveSolidPushOut(rx, rz, 2.2f)
-            val py = sceneManager.groundHeightAt(px, pz)
+            val (px, pz) = sceneManager.resolveSolidPushOut(rx, rz, 2.3f)
             val dist = hypot(next.x - prev.x, next.z - prev.z)
             val speed = dist / span
 
@@ -302,34 +316,97 @@ class BattleCombatSystem(
             val endYaw = next.yawOverride ?: moveYaw
             val yaw = FilmRng.lerpAngle(targetYaw, endYaw, u)
 
-            val activeAction = if (rawU < 0.85f) prev.action else next.action
-            val firing = tracers.any { it.shooterId == spec.id && timeSec in it.startTime..it.endTime }
+            val filmAction = if (rawU < 0.85f) prev.action else next.action
+            val overrideAction = if (actionOverride.action != null && (selectedSoldierId == null || selectedSoldierId == spec.id)) {
+                actionOverride.action
+            } else null
+            val activeAction = overrideAction ?: filmAction
+            val firing = tracers.any { it.shooterId == spec.id && timeSec in it.startTime..it.endTime } ||
+                overrideAction == SoldierAction.AIM_FIRE
             val firingAmt = if (firing) 1f else prev.firing * 0.25f
+
+            RawSoldier(
+                spec = spec,
+                x = px,
+                z = pz,
+                yaw = yaw,
+                speed = if (overrideAction == SoldierAction.RUN) 28f else if (overrideAction == SoldierAction.WALK) 12f else speed,
+                action = activeAction,
+                firingAmt = firingAmt,
+                wounded = prev.wounded || (rawU > 0.85f && next.wounded),
+            )
+        }
+
+        // Deterministic soldier-to-soldier separation pass (prevents any clipping during duels/evac)
+        val minSep = 4.6f
+        for (i in raws.indices) {
+            for (j in i + 1 until raws.size) {
+                val a = raws[i]
+                val b = raws[j]
+                val dx = b.x - a.x
+                val dz = b.z - a.z
+                val d = hypot(dx, dz)
+                if (d < minSep && d > 0.001f) {
+                    val push = (minSep - d) * 0.5f
+                    val nx = dx / d
+                    val nz = dz / d
+                    a.x -= nx * push; a.z -= nz * push
+                    b.x += nx * push; b.z += nz * push
+                }
+            }
+        }
+
+        return raws.map { r ->
+            val (px, pz) = sceneManager.resolveSolidPushOut(r.x, r.z, 2.2f)
+            val py = sceneManager.groundHeightAt(px, pz)
+            val yawRad = r.yaw * Math.PI.toFloat() / 180f
+            val sideX = kotlin.math.cos(yawRad)
+            val sideZ = -kotlin.math.sin(yawRad)
+            val footLeftY = sceneManager.groundHeightAt(px - sideX * 0.9f, pz - sideZ * 0.9f)
+            val footRightY = sceneManager.groundHeightAt(px + sideX * 0.9f, pz + sideZ * 0.9f)
+            val surfaceLabel = sceneManager.surfaceLabelAt(px, pz)
+            val cover = sceneManager.findNearestCover(px, pz, maxRangeCm = 14f)
+
             val blast = physicsSystem.blastWaveAt(explosions, timeSec, px, pz)
-            val hitFlash = if (activeAction == SoldierAction.HIT_STAGGER) 1f else (blast * 0.6f).coerceIn(0f, 1f)
+            val hitFlash = if (r.action == SoldierAction.HIT_STAGGER) 1f else (blast * 0.6f).coerceIn(0f, 1f)
+
+            // Subtle crouch adaptation when near cover during alert/idle
+            val effectiveAction = if (r.action == SoldierAction.IDLE_ALERT && cover != null && cover.distCm < 10f) {
+                SoldierAction.CROUCH_COVER
+            } else r.action
 
             val pose = animSystem.computePose(
-                spec = spec,
-                action = activeAction,
+                spec = r.spec,
+                action = effectiveAction,
                 timeSec = timeSec,
-                speedCmS = speed,
-                firingIntensity = firingAmt,
+                speedCmS = r.speed,
+                firingIntensity = r.firingAmt,
                 hitFlash = hitFlash,
                 blastBoost = blast,
             )
 
             SoldierState(
-                spec = spec,
+                spec = r.spec,
                 x = px,
                 y = py,
                 z = pz,
-                yawDeg = yaw,
-                speedCmS = speed,
-                action = activeAction,
-                firingIntensity = firingAmt,
+                yawDeg = r.yaw,
+                speedCmS = r.speed,
+                action = effectiveAction,
+                firingIntensity = r.firingAmt,
                 hitFlash = hitFlash,
-                wounded = prev.wounded || (rawU > 0.85f && next.wounded),
+                wounded = r.wounded,
                 pose = pose,
+                surfaceLabel = surfaceLabel,
+                coverPropId = cover?.propId,
+                coverPropLabel = cover?.propLabel,
+                coverDistCm = cover?.distCm ?: 99f,
+                coverNormalX = cover?.normalX ?: 0f,
+                coverNormalZ = cover?.normalZ ?: 0f,
+                footLeftY = footLeftY,
+                footRightY = footRightY,
+                blastImpulse = blast,
+                alive = !r.wounded || r.action != SoldierAction.FALL_DOWN,
             )
         }
     }

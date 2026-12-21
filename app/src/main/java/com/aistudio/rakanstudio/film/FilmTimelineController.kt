@@ -15,12 +15,16 @@ class FilmTimelineController {
     val lightingSystem = FilmLightingSystem()
     val vfxSystem = BattleVfxSystem(sceneManager)
 
-    fun evaluateFrame(rawFrameIndex: Int): FilmFrameState {
+    fun evaluateFrame(
+        rawFrameIndex: Int,
+        selectedSoldierId: String? = null,
+        actionOverride: SoldierActionOverride = SoldierActionOverride.FILM,
+    ): FilmFrameState {
         val frameIndex = rawFrameIndex.coerceIn(0, FilmSpecs.TOTAL_FRAMES - 1)
         val timeSec = frameIndex.toFloat() / FilmSpecs.FPS.toFloat()
         val act = FilmAct.forFrame(frameIndex)
 
-        val soldiers = combatSystem.evaluateSoldiers(timeSec)
+        val soldiers = combatSystem.evaluateSoldiers(timeSec, selectedSoldierId, actionOverride)
         val activeTracers = vfxSystem.evaluateActiveTracers(combatSystem.tracers, timeSec)
         val activeExplosions = vfxSystem.evaluateActiveExplosions(combatSystem.explosions, timeSec)
         val smoke = vfxSystem.evaluateSmoke(combatSystem.explosions, timeSec)

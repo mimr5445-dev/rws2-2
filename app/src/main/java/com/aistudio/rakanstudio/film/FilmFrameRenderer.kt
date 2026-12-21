@@ -41,6 +41,20 @@ class FilmFrameRenderer(
     @Volatile
     var orbitOverride: FilmOrbitOverride? = null
 
+    @Volatile
+    var rigVisualOptions: FilmRigVisualOptions = FilmRigVisualOptions()
+
+    // Reusable zero-GC world-space skeletal joint buffers for live X-Ray bone overlay
+    private val jX = FloatArray(32)
+    private val jY = FloatArray(32)
+    private val jZ = FloatArray(32)
+    private val jKind = IntArray(32) // 0=faction, 1=spine/head gold, 2=cloak purple
+    private var jCount = 0
+    private val bFrom = IntArray(36)
+    private val bTo = IntArray(36)
+    private val bKind = IntArray(36)
+    private var bCount = 0
+
     private var program = 0
     private var aPos = 0; private var aNormal = 0
     private var uMvp = 0; private var uModel = 0; private var uColor = 0
@@ -246,8 +260,15 @@ class FilmFrameRenderer(
         }
 
         // 4. All 10 Articulated 10 cm Miniature Soldiers (Red vs Blue)
+        val rigOpts = rigVisualOptions
         for (s in state.soldiers) {
-            drawSoldier10cm(s, state.timeSec)
+            val matchesFilter = when (rigOpts.factionFilter) {
+                FactionFilter.ALL -> true
+                FactionFilter.RED -> s.spec.faction == Faction.RED
+                FactionFilter.BLUE -> s.spec.faction == Faction.BLUE
+            }
+            val isSelected = rigOpts.selectedSoldierId == s.spec.id
+            drawSoldier10cm(s, state.timeSec, rigOpts, matchesFilter, isSelected)
         }
 
         // 5. Additive VFX Pass (Tracers, Sparks, Explosion Fireballs, Volumetric Window Shafts, Dust)
@@ -515,14 +536,69 @@ class FilmFrameRenderer(
         }
     }
 
-    private fun drawSoldier10cm(s: SoldierState, timeSec: Float) {
+    private fun recordJoint(mat: FloatArray, kind: Int): Int {
+        val idx = jCount
+        if (idx >= jX.size) return idx - 1
+        jX[idx] = mat[12]
+        jY[idx] = mat[13]
+        jZ[idx] = mat[14]
+        jKind[idx] = kind
+        jCount++
+        return idx
+    }
+
+    private fun recordBone(from: Int, to: Int, kind: Int) {
+        if (bCount >= bFrom.size || from < 0 || to < 0) return
+        bFrom[bCount] = from
+        bTo[bCount] = to
+        bKind[bCount] = kind
+        bCount++
+    }
+
+    private fun drawSoldier10cm(
+        s: SoldierState,
+        timeSec: Float,
+        rigOpts: FilmRigVisualOptions,
+        highlighted: Boolean,
+        isSelected: Boolean,
+    ) {
         val spec = s.spec
         val p = s.pose
         val scale = spec.heightCm / 10f
         val bx = spec.buildScale * scale
+        val isRed = spec.faction == Faction.RED
+
+        jCount = 0
+        bCount = 0
 
         // Ground contact shadow disc
-        drawDisc(s.x, s.y + 0.08f, s.z, 5.2f * bx, 0f, 0f, 0f, 0.42f, 0f)
+        drawDisc(s.x, s.y + 0.08f, s.z, 5.4f * bx, 0f, 0f, 0f, if (highlighted) 0.44f else 0.22f, 0f)
+
+        // Optional tactical faction base ring
+        if (rigOpts.showFactionRings || isSelected) {
+            val rR = if (isRed) 0.96f else 0.14f
+            val rG = if (isRed) 0.24f else 0.78f
+            val rB = if (isRed) 0.28f else 0.98f
+            val ringDiam = (if (isSelected) 9.4f else 7.0f) * bx
+            drawDisc(s.x, s.y + 0.12f, s.z, ringDiam, rR, rG, rB, if (isSelected) 0.55f else if (highlighted) 0.26f else 0.10f, 0f, emissive = if (isSelected) 0.9f else 0.45f)
+        }
+
+        // Optional 10 cm scale height ruler & cover contact vector
+        if (rigOpts.showCoverAndPhysics) {
+            if (s.inCover) {
+                val tx = s.x - s.coverNormalX * s.coverDistCm.coerceAtMost(12f)
+                val tz = s.z - s.coverNormalZ * s.coverDistCm.coerceAtMost(12f)
+                drawSegmentWorld(s.x, s.y + 4.5f * scale, s.z, tx, s.y + 4.5f * scale, tz, 0.24f, 0x22D3EE, 0.85f, 0f, 1.0f)
+                drawDisc(tx, s.y + 0.2f, tz, 2.2f, 0.13f, 0.83f, 0.93f, 0.65f, 0f, emissive = 0.95f)
+            }
+            if (isSelected) {
+                // Crisp vertical 10 cm calibration pole beside the selected soldier
+                val rx = s.x + 5.2f
+                drawSegmentWorld(rx, s.y, s.z, rx, s.y + spec.heightCm, s.z, 0.20f, 0xFFB000, 0.92f, 0f, 1.0f)
+                drawSegmentWorld(rx - 0.9f, s.y + spec.heightCm, s.z, rx + 0.9f, s.y + spec.heightCm, s.z, 0.20f, 0xFFB000, 0.92f, 0f, 1.0f)
+                drawSegmentWorld(rx - 0.9f, s.y, s.z, rx + 0.9f, s.y, s.z, 0.20f, 0xFFB000, 0.92f, 0f, 1.0f)
+            }
+        }
 
         Matrix.setIdentityM(mRoot, 0)
         Matrix.translateM(mRoot, 0, s.x, s.y + 4.3f * scale + p.pelvisY * scale * 0.45f, s.z)
@@ -530,97 +606,230 @@ class FilmFrameRenderer(
         if (abs(p.bodyRollX) > 0.2f) Matrix.rotateM(mRoot, 0, p.bodyRollX, 1f, 0f, 0f)
         if (abs(p.bodyRollZ) > 0.2f) Matrix.rotateM(mRoot, 0, p.bodyRollZ, 0f, 0f, 1f)
 
+        val pelvisJ = recordJoint(mRoot, 1)
+
         val uniformRgb = if (s.hitFlash > 0.4f) 0xFF6B4A else spec.uniformHex
         val armorRgb = spec.armorHex
         val accentRgb = spec.accentHex
+        val bodyAlpha = if (rigOpts.showSkeletonOverlay) 0.34f else if (highlighted) 1.0f else 0.58f
 
-        // Pelvis / Belt
-        drawLocalBox(mRoot, 0f, -0.45f * scale, 0f, 2.2f * bx, 1.0f * scale, 1.45f * bx, armorRgb, 0.35f)
+        // Pelvis / Belt & Pouches
+        drawLocalBoxAlpha(mRoot, 0f, -0.45f * scale, 0f, 2.25f * bx, 1.05f * scale, 1.48f * bx, armorRgb, bodyAlpha, 0.35f)
+        drawLocalBoxAlpha(mRoot, -1.15f * bx, -0.35f * scale, 0.2f * scale, 0.55f * bx, 0.72f * scale, 0.85f * bx, armorRgb, bodyAlpha, 0.25f)
+        drawLocalBoxAlpha(mRoot, 1.15f * bx, -0.35f * scale, 0.2f * scale, 0.55f * bx, 0.72f * scale, 0.85f * bx, armorRgb, bodyAlpha, 0.25f)
 
-        // Left & Right Articulated Legs
+        // Left & Right Articulated Legs with individual foot elevation offsets!
         for (side in listOf(-1f, 1f)) {
             val hipPitch = if (side < 0) p.leftHipPitch else p.rightHipPitch
             val kneePitch = if (side < 0) p.leftKneePitch else p.rightKneePitch
+            val footDeltaY = ((if (side < 0) s.footLeftY else s.footRightY) - s.y).coerceIn(-1.2f, 2.2f)
+
             System.arraycopy(mRoot, 0, mLimb, 0, 16)
-            Matrix.translateM(mLimb, 0, side * 0.62f * bx, -0.2f * scale, 0f)
+            Matrix.translateM(mLimb, 0, side * 0.62f * bx, -0.2f * scale + footDeltaY * 0.45f, 0f)
+            val hipJ = recordJoint(mLimb, 0)
+            recordBone(pelvisJ, hipJ, 0)
+
             Matrix.rotateM(mLimb, 0, hipPitch, 1f, 0f, 0f)
-            drawLocalBox(mLimb, 0f, -2.1f * scale, 0f, 0.85f * bx, 2.15f * scale, 0.92f * bx, uniformRgb, 0.16f)
+            drawLocalBoxAlpha(mLimb, 0f, -2.1f * scale, 0f, 0.86f * bx, 2.15f * scale, 0.94f * bx, uniformRgb, bodyAlpha, 0.16f)
+
             Matrix.translateM(mLimb, 0, 0f, -2.0f * scale, 0f)
+            val kneeJ = recordJoint(mLimb, 0)
+            recordBone(hipJ, kneeJ, 0)
+
             Matrix.rotateM(mLimb, 0, kneePitch, 1f, 0f, 0f)
-            drawLocalBox(mLimb, 0f, -2.05f * scale, 0f, 0.78f * bx, 2.0f * scale, 0.86f * bx, uniformRgb, 0.18f)
-            drawLocalBox(mLimb, 0f, -2.3f * scale, 0.38f * scale, 0.86f * bx, 0.65f * scale, 1.55f * scale, armorRgb, 0.42f) // Combat Boot
+            drawLocalBoxAlpha(mLimb, 0f, -2.05f * scale, 0f, 0.80f * bx, 2.0f * scale, 0.88f * bx, uniformRgb, bodyAlpha, 0.18f)
+            // Tactical knee pad
+            drawLocalBoxAlpha(mLimb, 0f, -0.25f * scale, 0.42f * bx, 0.68f * bx, 0.52f * scale, 0.30f * scale, armorRgb, bodyAlpha, 0.44f)
+
+            Matrix.translateM(mLimb, 0, 0f, -2.0f * scale, 0f)
+            val ankleJ = recordJoint(mLimb, 0)
+            recordBone(kneeJ, ankleJ, 0)
+
+            drawLocalBoxAlpha(mLimb, 0f, -0.35f * scale, 0.38f * scale, 0.88f * bx, 0.68f * scale, 1.62f * scale, armorRgb, bodyAlpha, 0.44f) // Combat Boot
+            Matrix.translateM(mLimb, 0, 0f, -0.3f * scale, 0.95f * scale)
+            val toeJ = recordJoint(mLimb, 0)
+            recordBone(ankleJ, toeJ, 0)
         }
 
-        // Torso + Tactical Chest Rig
+        // Spine -> Chest -> Tactical Vest + Role Backpack
         System.arraycopy(mRoot, 0, mPart, 0, 16)
         Matrix.rotateM(mPart, 0, p.torsoYaw, 0f, 1f, 0f)
         Matrix.rotateM(mPart, 0, p.torsoPitch, 1f, 0f, 0f)
         Matrix.rotateM(mPart, 0, p.torsoRoll, 0f, 0f, 1f)
-        drawLocalBox(mPart, 0f, 0.2f * scale, 0f, 2.55f * bx, 2.95f * scale, 1.65f * bx, uniformRgb, 0.18f)
-        drawLocalBox(mPart, 0f, 0.7f * scale, 0.1f * scale, 2.68f * bx, 2.0f * scale, 1.82f * bx, armorRgb, 0.38f) // Chest vest
-        // Glowing Faction Accent Strip on chest & shoulders (keeps Red/Blue unmistakable even at wide shots!)
-        drawLocalBox(mPart, 0f, 1.9f * scale, 0.98f * bx, 1.55f * bx, 0.35f * scale, 0.18f, accentRgb, 0.4f, emissive = 0.62f)
-        drawLocalBox(mPart, 0f, 1.0f * scale, -1.05f * bx, 1.7f * bx, 1.8f * scale, 0.8f * bx, armorRgb, 0.3f) // Backpack
+        Matrix.translateM(mPart, 0, 0f, 1.2f * scale, 0f)
+        val spineJ = recordJoint(mPart, 1)
+        recordBone(pelvisJ, spineJ, 1)
+        Matrix.translateM(mPart, 0, 0f, -1.2f * scale, 0f)
 
-        // Flowing Commander Cloak (3 articulated segments driven by velocity & blast shockwave!)
+        drawLocalBoxAlpha(mPart, 0f, 0.2f * scale, 0f, 2.55f * bx, 2.95f * scale, 1.65f * bx, uniformRgb, bodyAlpha, 0.18f)
+        drawLocalBoxAlpha(mPart, 0f, 0.7f * scale, 0.1f * scale, 2.68f * bx, 2.0f * scale, 1.82f * bx, armorRgb, bodyAlpha, 0.40f)
+        drawLocalBoxAlpha(mPart, 0f, 1.9f * scale, 0.98f * bx, 1.55f * bx, 0.35f * scale, 0.18f, accentRgb, bodyAlpha.coerceAtLeast(0.6f), 0.4f, emissive = 0.65f)
+
+        // Role-Specific Backpack / Medic Cross / Scout Antenna
+        val packRgb = if (spec.role == SoldierRole.MEDIC) 0xF1F5F9 else armorRgb
+        drawLocalBoxAlpha(mPart, 0f, 1.0f * scale, -1.05f * bx, 1.75f * bx, 1.85f * scale, 0.85f * bx, packRgb, bodyAlpha, 0.32f)
+        if (spec.role == SoldierRole.MEDIC) {
+            val crossCol = if (isRed) 0xEF4444 else 0x0EA5E9
+            drawLocalBoxAlpha(mPart, 0f, 1.75f * scale, -1.52f * bx, 0.95f * bx, 0.28f * scale, 0.14f, crossCol, bodyAlpha.coerceAtLeast(0.7f), 0.1f, emissive = 0.55f)
+            drawLocalBoxAlpha(mPart, 0f, 1.42f * scale, -1.52f * bx, 0.28f * scale, 0.95f * scale, 0.14f, crossCol, bodyAlpha.coerceAtLeast(0.7f), 0.1f, emissive = 0.55f)
+        } else if (spec.role == SoldierRole.SCOUT || spec.role == SoldierRole.CAPTAIN) {
+            val whipSway = sin(timeSec * 9f + spec.phaseSeed) * (4f + s.speedCmS * 0.6f + s.blastImpulse * 18f)
+            System.arraycopy(mPart, 0, mLimb, 0, 16)
+            Matrix.translateM(mLimb, 0, -0.72f * bx, 2.75f * scale, -1.2f * bx)
+            Matrix.rotateM(mLimb, 0, -whipSway.coerceIn(-36f, 36f), 1f, 0f, 0f)
+            drawLocalBoxAlpha(mLimb, 0f, 0f, 0f, 0.12f * scale, 2.65f * scale, 0.12f * scale, accentRgb, bodyAlpha.coerceAtLeast(0.75f), 0.6f, emissive = 0.7f)
+        }
+
+        // Chest joint
+        System.arraycopy(mPart, 0, mLimb, 0, 16)
+        Matrix.translateM(mLimb, 0, 0f, 2.65f * scale, 0f)
+        val chestJ = recordJoint(mLimb, 1)
+        recordBone(spineJ, chestJ, 1)
+
+        // Flowing Commander Cloak (4 articulated physics segments + purple skeleton chain!)
         if (spec.hasCloak) {
-            for (seg in 0 until 3) {
-                val cPitch = p.cloakPitch + seg * 12f + sin(timeSec * 6f + spec.phaseSeed - seg * 0.9f) * (p.cloakWave * 0.45f)
+            var prevCloakJ = chestJ
+            for (seg in 0 until 4) {
+                val cPitch = p.cloakPitch + seg * 10f + sin(timeSec * 6f + spec.phaseSeed - seg * 0.85f) * (p.cloakWave * 0.45f)
                 System.arraycopy(mPart, 0, mLimb, 0, 16)
-                Matrix.translateM(mLimb, 0, 0f, (2.75f - seg * 1.6f) * scale, -0.98f * bx - seg * 0.28f * scale)
-                Matrix.rotateM(mLimb, 0, cPitch.coerceIn(4f, 75f), 1f, 0f, 0f)
-                drawLocalBox(mLimb, 0f, -1.85f * scale, 0f, (2.9f + seg * 0.65f) * bx, 1.9f * scale, 0.26f, uniformRgb, 0.26f, emissive = 0.08f)
+                Matrix.translateM(mLimb, 0, 0f, (2.8f - seg * 1.25f) * scale, -0.98f * bx - seg * 0.24f * scale)
+                Matrix.rotateM(mLimb, 0, cPitch.coerceIn(4f, 78f), 1f, 0f, 0f)
+                val cj = recordJoint(mLimb, 2)
+                recordBone(prevCloakJ, cj, 2)
+                prevCloakJ = cj
+                drawLocalBoxAlpha(mLimb, 0f, -1.45f * scale, 0f, (2.85f + seg * 0.55f) * bx, 1.52f * scale, 0.24f, uniformRgb, bodyAlpha, 0.28f, emissive = 0.08f)
             }
         }
 
-        // Head + Distinct Military Helmet + Glowing Visor
+        // Neck -> Head + Living Face Eyes/Brow + Distinct Military Helmet + Visor
         System.arraycopy(mPart, 0, mLimb, 0, 16)
-        Matrix.translateM(mLimb, 0, 0f, 3.35f * scale, 0f)
-        Matrix.rotateM(mLimb, 0, p.headYaw, 0f, 1f, 0f)
-        Matrix.rotateM(mLimb, 0, p.headPitch, 1f, 0f, 0f)
-        Matrix.scaleM(mLimb, 0, 1.75f * scale, 1.85f * scale, 1.75f * scale)
-        drawMeshMat(GlMeshes.sphere, mLimb, spec.skinHex, 1f, 0.14f, 0f)
+        Matrix.translateM(mLimb, 0, 0f, 3.05f * scale, 0f)
+        val neckJ = recordJoint(mLimb, 1)
+        recordBone(chestJ, neckJ, 1)
 
-        // Helmet dome & visor
-        System.arraycopy(mPart, 0, mLimb, 0, 16)
-        Matrix.translateM(mLimb, 0, 0f, 3.75f * scale, 0f)
+        Matrix.translateM(mLimb, 0, 0f, 0.35f * scale, 0f)
         Matrix.rotateM(mLimb, 0, p.headYaw, 0f, 1f, 0f)
         Matrix.rotateM(mLimb, 0, p.headPitch, 1f, 0f, 0f)
-        drawLocalBox(mLimb, 0f, -0.35f * scale, -0.08f * scale, 2.02f * scale, 1.25f * scale, 2.15f * scale, armorRgb, 0.52f)
-        drawLocalBox(mLimb, 0f, -0.25f * scale, 0.92f * scale, 1.48f * scale, 0.36f * scale, 0.22f * scale, accentRgb, 0.65f, emissive = 0.72f)
-        if (spec.hasCloak) {
-            // Distinct Commander Crest on helmet for instant recognition!
-            drawLocalBox(mLimb, 0f, 0.85f * scale, 0f, 0.34f * scale, 0.82f * scale, 1.95f * scale, accentRgb, 0.68f, emissive = 0.52f)
+        val headJ = recordJoint(mLimb, 1)
+        recordBone(neckJ, headJ, 1)
+
+        System.arraycopy(mLimb, 0, modelMatrix, 0, 16)
+        Matrix.scaleM(modelMatrix, 0, 1.75f * scale, 1.85f * scale, 1.75f * scale)
+        drawMeshMat(GlMeshes.sphere, modelMatrix, spec.skinHex, bodyAlpha, 0.14f, 0f)
+
+        // Living eyes visible in 85mm Macro close-ups
+        if (!rigOpts.showSkeletonOverlay) {
+            drawLocalBoxAlpha(mLimb, -0.34f * scale, 0.02f * scale, 0.80f * scale, 0.24f * scale, 0.16f * scale, 0.14f * scale, 0x16181D, 1f, 0.5f)
+            drawLocalBoxAlpha(mLimb, 0.34f * scale, 0.02f * scale, 0.80f * scale, 0.24f * scale, 0.16f * scale, 0.14f * scale, 0x16181D, 1f, 0.5f)
         }
 
-        // Arms & Rifle / Gear
+        // Helmet dome, glowing visor, commander crest
+        drawLocalBoxAlpha(mLimb, 0f, 0.05f * scale, -0.08f * scale, 2.04f * scale, 1.25f * scale, 2.18f * scale, armorRgb, bodyAlpha, 0.54f)
+        drawLocalBoxAlpha(mLimb, 0f, 0.15f * scale, 0.94f * scale, 1.50f * scale, 0.36f * scale, 0.22f * scale, accentRgb, bodyAlpha.coerceAtLeast(0.65f), 0.65f, emissive = 0.72f)
+        if (spec.hasCloak) {
+            drawLocalBoxAlpha(mLimb, 0f, 1.25f * scale, 0f, 0.34f * scale, 0.84f * scale, 1.98f * scale, accentRgb, bodyAlpha.coerceAtLeast(0.75f), 0.68f, emissive = 0.58f)
+        }
+
+        // Arms & Role-Distinct Weapons / Breacher Shield
         for (side in listOf(-1f, 1f)) {
             val sp = if (side < 0) p.leftShoulderPitch else p.rightShoulderPitch
             val sr = if (side < 0) p.leftShoulderRoll else p.rightShoulderRoll
             val ep = if (side < 0) p.leftElbowPitch else p.rightElbowPitch
             System.arraycopy(mPart, 0, mLimb, 0, 16)
-            Matrix.translateM(mLimb, 0, side * 1.62f * bx, 2.55f * scale, 0f)
+            Matrix.translateM(mLimb, 0, side * 1.65f * bx, 2.55f * scale, 0f)
+            val shJ = recordJoint(mLimb, 0)
+            recordBone(chestJ, shJ, 0)
+
             Matrix.rotateM(mLimb, 0, sp, 1f, 0f, 0f)
             Matrix.rotateM(mLimb, 0, sr, 0f, 0f, 1f)
-            // Shoulder pauldron
-            drawLocalBox(mLimb, 0f, -0.15f * scale, 0f, 1.05f * bx, 0.85f * scale, 1.15f * bx, armorRgb, 0.45f)
-            drawLocalBox(mLimb, 0f, -1.55f * scale, 0f, 0.72f * bx, 1.55f * scale, 0.72f * bx, uniformRgb, 0.16f)
-            Matrix.translateM(mLimb, 0, 0f, -1.45f * scale, 0f)
-            Matrix.rotateM(mLimb, 0, ep, 1f, 0f, 0f)
-            drawLocalBox(mLimb, 0f, -1.45f * scale, 0f, 0.66f * bx, 1.45f * scale, 0.66f * bx, armorRgb, 0.25f)
+            val pauldronScale = if (spec.role == SoldierRole.HEAVY) 1.38f else 1.0f
+            drawLocalBoxAlpha(mLimb, 0f, -0.15f * scale, 0f, 1.06f * bx * pauldronScale, 0.88f * scale * pauldronScale, 1.18f * bx * pauldronScale, armorRgb, bodyAlpha, 0.48f)
+            drawLocalBoxAlpha(mLimb, 0f, -1.55f * scale, 0f, 0.72f * bx, 1.55f * scale, 0.72f * bx, uniformRgb, bodyAlpha, 0.16f)
 
-            // Right hand holds tactical miniature rifle / duel energy blade!
+            Matrix.translateM(mLimb, 0, 0f, -1.45f * scale, 0f)
+            val elJ = recordJoint(mLimb, 0)
+            recordBone(shJ, elJ, 0)
+
+            Matrix.rotateM(mLimb, 0, ep, 1f, 0f, 0f)
+            drawLocalBoxAlpha(mLimb, 0f, -1.45f * scale, 0f, 0.66f * bx, 1.45f * scale, 0.66f * bx, armorRgb, bodyAlpha, 0.25f)
+
+            Matrix.translateM(mLimb, 0, 0f, -1.45f * scale, 0f)
+            val wrJ = recordJoint(mLimb, 0)
+            recordBone(elJ, wrJ, 0)
+
+            // Left arm Breacher tactical ballistic shield!
+            if (side < 0f && spec.role == SoldierRole.BREACHER) {
+                drawLocalBoxAlpha(mLimb, -0.45f * bx, -0.25f * scale, 0.95f * scale, 0.35f * scale, 4.4f * scale, 2.75f * scale, armorRgb, bodyAlpha, 0.62f)
+                drawLocalBoxAlpha(mLimb, -0.62f * bx, 0.95f * scale, 0.95f * scale, 0.14f * scale, 0.65f * scale, 1.45f * scale, accentRgb, bodyAlpha.coerceAtLeast(0.7f), 0.7f, emissive = 0.68f)
+            }
+
+            // Right hand holds role-specific weapon or Captain duel energy blade!
             if (side > 0f) {
+                val rz = (1.45f - p.recoilBack) * scale
                 if (s.action == SoldierAction.DUEL_CLASH) {
-                    drawLocalBox(mLimb, 0f, -1.55f * scale, 2.2f * scale, 0.22f * scale, 0.35f * scale, 4.8f * scale, accentRgb, 0.8f, emissive = 0.9f)
-                } else {
-                    drawLocalBox(mLimb, 0f, -1.55f * scale, (1.45f - p.recoilBack) * scale, 0.34f * scale, 0.58f * scale, 3.65f * scale, 0x1A1E24, 0.62f)
-                    if (s.firingIntensity > 0.45f) {
-                        drawLocalBox(mLimb, 0f, -1.48f * scale, 3.45f * scale, 0.95f * scale, 0.95f * scale, 1.4f * scale, 0xFFD970, 0f, emissive = 1.0f)
+                    drawLocalBoxAlpha(mLimb, 0f, -0.05f * scale, 2.2f * scale, 0.24f * scale, 0.38f * scale, 5.1f * scale, accentRgb, 1f, 0.85f, emissive = 0.92f)
+                } else when (spec.role) {
+                    SoldierRole.SNIPER -> {
+                        drawLocalBoxAlpha(mLimb, 0f, -0.05f * scale, rz + 0.9f * scale, 0.28f * scale, 0.44f * scale, 6.2f * scale, 0x161A20, bodyAlpha.coerceAtLeast(0.8f), 0.68f)
+                        drawLocalBoxAlpha(mLimb, 0f, 0.38f * scale, rz + 0.4f * scale, 0.26f * scale, 0.26f * scale, 1.8f * scale, accentRgb, 1f, 0.8f, emissive = 0.6f)
                     }
+                    SoldierRole.HEAVY -> {
+                        drawLocalBoxAlpha(mLimb, 0f, -0.15f * scale, rz + 0.5f * scale, 0.82f * scale, 0.78f * scale, 4.9f * scale, 0x181C22, bodyAlpha.coerceAtLeast(0.8f), 0.65f)
+                        drawLocalBoxAlpha(mLimb, 0f, 0.15f * scale, rz + 2.8f * scale, 0.55f * scale, 0.22f * scale, 1.2f * scale, accentRgb, 1f, 0.7f, emissive = 0.45f)
+                    }
+                    else -> {
+                        drawLocalBoxAlpha(mLimb, 0f, -0.05f * scale, rz, 0.34f * scale, 0.58f * scale, 3.75f * scale, 0x1A1E24, bodyAlpha.coerceAtLeast(0.8f), 0.62f)
+                    }
+                }
+                if (s.firingIntensity > 0.45f && s.action != SoldierAction.DUEL_CLASH) {
+                    val mz = if (spec.role == SoldierRole.SNIPER) 5.2f else if (spec.role == SoldierRole.HEAVY) 4.4f else 3.5f
+                    drawLocalBoxAlpha(mLimb, 0f, 0.02f * scale, mz * scale, 1.05f * scale, 1.05f * scale, 1.55f * scale, 0xFFD970, 0.95f, 0f, emissive = 1.0f)
                 }
             }
         }
+
+        // === Real-Time Interactive X-Ray Skeleton Overlay ===
+        if (rigOpts.showSkeletonOverlay) {
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            val factionCol = if (isRed) 0xFF5C67 else 0x38BDF8
+            for (i in 0 until bCount) {
+                val a = bFrom[i]; val b = bTo[i]
+                val bCol = when (bKind[i]) {
+                    1 -> 0xFFD166 // Spine / Neck / Head gold
+                    2 -> 0xC084FC // Cloak physics chain purple
+                    else -> factionCol
+                }
+                drawSegmentWorld(jX[a], jY[a], jZ[a], jX[b], jY[b], jZ[b], if (isSelected) 0.26f else 0.20f, bCol, 0.96f, 0f, 1.0f)
+            }
+            for (i in 0 until jCount) {
+                val jCol = when (jKind[i]) {
+                    1 -> 0xFFE699
+                    2 -> 0xE879F9
+                    else -> factionCol
+                }
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, jX[i], jY[i], jZ[i])
+                val js = if (isSelected) 0.56f else 0.44f
+                Matrix.scaleM(modelMatrix, 0, js, js, js)
+                drawMeshMat(GlMeshes.sphere, modelMatrix, jCol, 1f, 0f, 1.0f)
+            }
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        }
+    }
+
+    private fun drawLocalBoxAlpha(
+        parent: FloatArray,
+        lx: Float, ly: Float, lz: Float,
+        w: Float, h: Float, d: Float,
+        rgb: Int,
+        alpha: Float,
+        spec: Float,
+        emissive: Float = 0f,
+    ) {
+        System.arraycopy(parent, 0, modelMatrix, 0, 16)
+        Matrix.translateM(modelMatrix, 0, lx, ly, lz)
+        Matrix.scaleM(modelMatrix, 0, w, h, d)
+        drawMeshMat(GlMeshes.cube, modelMatrix, rgb, alpha, spec, emissive)
     }
 
     private fun renderTracersAndFlashes(state: FilmFrameState) {

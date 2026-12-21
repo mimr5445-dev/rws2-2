@@ -19,6 +19,7 @@ import androidx.navigation.toRoute
 import com.aistudio.rakanstudio.ui.screens.BedroomFilmScreen
 import com.aistudio.rakanstudio.ui.screens.ConstitutionScreen
 import com.aistudio.rakanstudio.ui.screens.HubScreen
+import com.aistudio.rakanstudio.ui.screens.LastSoldierScreen
 import com.aistudio.rakanstudio.ui.screens.MotionStudioScreen
 import com.aistudio.rakanstudio.ui.screens.ReleasesScreen
 import com.aistudio.rakanstudio.ui.theme.RakanStudioTheme
@@ -45,6 +46,9 @@ object ReleasesRoute
 
 @Serializable
 object BedroomFilmRoute
+
+@Serializable
+object LastSoldierRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +77,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenConstitution = { tab -> navController.navigate(ConstitutionRoute(tab.name)) },
                                 onOpenReleases = { navController.navigate(ReleasesRoute) },
                                 onOpenBedroomFilm = { navController.navigate(BedroomFilmRoute) },
+                                onOpenLastSoldier = { navController.navigate(LastSoldierRoute) },
                             )
                         }
 
@@ -132,6 +137,12 @@ class MainActivity : ComponentActivity() {
 
                         composable<BedroomFilmRoute> {
                             BedroomFilmScreen(
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable<LastSoldierRoute> {
+                            LastSoldierScreen(
                                 onBack = { navController.popBackStack() },
                             )
                         }

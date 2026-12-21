@@ -113,6 +113,7 @@ fun HubScreen(
     onOpenConstitution: (ConstitutionTab) -> Unit,
     onOpenReleases: () -> Unit,
     onOpenBedroomFilm: () -> Unit = {},
+    onOpenLastSoldier: () -> Unit = {},
 ) {
     val bundle = catalogRepo.bundle
     val context = LocalContext.current
@@ -458,6 +459,97 @@ fun HubScreen(
                                         imageVector = Icons.Filled.PlayArrow,
                                         contentDescription = "تشغيل الفيلم",
                                         tint = AmberPrimary,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Featured Independent 90-Second Film: THE LAST SOLDIER (آخر جندي)
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable(onClick = onOpenLastSoldier)
+                                .testTag("hub_open_last_soldier_card"),
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceElevated,
+                            border = BorderStroke(1.2.dp, BorderCyan),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFF141822),
+                                                Color(0xFF1B191C),
+                                                Color(0xFF2D2216),
+                                            ),
+                                        ),
+                                    )
+                                    .padding(16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(CyanSurface),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MovieFilter,
+                                            contentDescription = "فيلم آخر جندي",
+                                            tint = CyanBright,
+                                            modifier = Modifier.size(30.dp),
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            StatusPillBadge(
+                                                text = "فيلم مستقل · 01:30",
+                                                tint = CyanBright,
+                                                containerColor = CyanSurface,
+                                                borderColor = BorderCyan,
+                                            )
+                                            StatusPillBadge(
+                                                text = "2,160 إطار · 48kHz",
+                                                tint = AmberPrimary,
+                                                containerColor = AmberDim,
+                                            )
+                                        }
+                                        Text(
+                                            text = "آخر جندي · THE LAST SOLDIER",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PaperText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "10 لقطات درامية · يد بشرية وصندوق ألعاب · تصيير بالدفعات",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = IbmPlexArabic, letterSpacing = 0.sp),
+                                            color = PaperSoft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "فتح فيلم آخر جندي",
+                                        tint = CyanBright,
                                         modifier = Modifier.size(28.dp),
                                     )
                                 }

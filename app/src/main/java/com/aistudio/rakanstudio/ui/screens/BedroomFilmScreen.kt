@@ -33,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.aistudio.rakanstudio.film.*
 import com.aistudio.rakanstudio.ui.components.BedroomFilmExportDialog
 import com.aistudio.rakanstudio.ui.components.BedroomFilmReportDialog
+import com.aistudio.rakanstudio.ui.components.FilmFactionsPanel
 import com.aistudio.rakanstudio.ui.components.HudSquareIconButton
 import com.aistudio.rakanstudio.ui.theme.*
 import kotlinx.coroutines.delay
@@ -64,14 +65,37 @@ fun BedroomFilmScreen(
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showFactionsPanel by remember { mutableStateOf(false) }
+    var rigOptions by remember { mutableStateOf(FilmRigVisualOptions()) }
 
-    val frameState = remember(currentFrame) { controller.evaluateFrame(currentFrame) }
+    val frameState = remember(currentFrame, rigOptions.selectedSoldierId, rigOptions.actionOverride) {
+        controller.evaluateFrame(
+            rawFrameIndex = currentFrame,
+            selectedSoldierId = rigOptions.selectedSoldierId,
+            actionOverride = rigOptions.actionOverride,
+        )
+    }
 
     LaunchedEffect(frameState) {
         renderer.currentFrameState = frameState
     }
-    LaunchedEffect(freeOrbit, orbitYaw, orbitPitch, orbitDist) {
-        renderer.orbitOverride = if (freeOrbit) FilmOrbitOverride(orbitYaw, orbitPitch, orbitDist) else null
+    LaunchedEffect(rigOptions) {
+        renderer.rigVisualOptions = rigOptions
+    }
+    LaunchedEffect(freeOrbit, orbitYaw, orbitPitch, orbitDist, rigOptions.selectedSoldierId, frameState) {
+        val focused = rigOptions.selectedSoldierId?.let { id -> frameState.soldiers.find { it.spec.id == id } }
+        renderer.orbitOverride = when {
+            focused != null && freeOrbit -> FilmOrbitOverride(
+                yawDeg = orbitYaw,
+                pitchDeg = orbitPitch,
+                distCm = orbitDist.coerceIn(18f, 95f),
+                targetX = focused.x,
+                targetY = focused.y + focused.spec.heightCm * 0.52f,
+                targetZ = focused.z,
+            )
+            freeOrbit -> FilmOrbitOverride(orbitYaw, orbitPitch, orbitDist)
+            else -> null
+        }
     }
     DisposableEffect(Unit) {
         audioPlayer.start()
@@ -168,6 +192,15 @@ fun BedroomFilmScreen(
                     }
 
                     HudSquareIconButton(
+                        icon = Icons.Outlined.AccessibilityNew,
+                        contentDescription = "الفصائل والهيكل العظمي",
+                        tint = if (showFactionsPanel || rigOptions.showSkeletonOverlay) ObsidianNight else AccentPurple,
+                        containerColor = if (showFactionsPanel || rigOptions.showSkeletonOverlay) AccentPurple else AccentPurpleBg,
+                        borderColor = AccentPurple.copy(alpha = 0.65f),
+                        onClick = { showFactionsPanel = !showFactionsPanel },
+                        modifier = Modifier.testTag("film_factions_panel_button"),
+                    )
+                    HudSquareIconButton(
                         icon = Icons.Outlined.Description,
                         contentDescription = "تقرير التسليم واللقطات",
                         tint = CyanBright,
@@ -245,15 +278,39 @@ fun BedroomFilmScreen(
             }
         }
 
-        // 3. Bottom 5-Act Director Transport Dock
-        Surface(
+        // 3. Bottom Stack: Optional Factions & Skeleton Drawer + 5-Act Director Transport Dock
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(),
-            color = SurfaceHudSolid,
-            border = BorderStroke(1.dp, BorderWarmStrong),
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         ) {
+            if (showFactionsPanel) {
+                FilmFactionsPanel(
+                    soldiers = frameState.soldiers,
+                    options = rigOptions,
+                    onUpdateOptions = { rigOptions = it },
+                    onFocusSoldier = { s ->
+                        rigOptions = rigOptions.copy(selectedSoldierId = s.spec.id)
+                        freeOrbit = true
+                        orbitDist = 26f
+                        orbitPitch = 18f
+                        orbitYaw = (s.yawDeg + 28f) % 360f
+                    },
+                    onClearFocus = {
+                        rigOptions = rigOptions.copy(selectedSoldierId = null, actionOverride = SoldierActionOverride.FILM)
+                        freeOrbit = false
+                        orbitDist = 165f
+                    },
+                    onClose = { showFactionsPanel = false },
+                )
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = SurfaceHudSolid,
+                border = BorderStroke(1.dp, BorderWarmStrong),
+                shape = if (showFactionsPanel) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -393,6 +450,7 @@ fun BedroomFilmScreen(
                     }
                 }
             }
+        }
         }
 
         if (showExportDialog) {
