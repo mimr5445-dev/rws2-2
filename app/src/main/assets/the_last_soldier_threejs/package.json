@@ -1,0 +1,18 @@
+{
+  "name": "the-last-soldier-rakan-threejs",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "THE LAST SOLDIER (90s, 2,160 frames @ 24 FPS, 1920x1080) built on Rakan Studio's Open Universal Engine Core (ECS, Capabilities, Scene Graph, Smart Prefabs, Open GLTF/OBJ Importer).",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "render:frames": "node scripts/render_pipeline.js",
+    "assemble:mp4": "bash scripts/assemble_ffmpeg.sh"
+  },
+  "dependencies": {
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}

@@ -30,6 +30,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.aistudio.rakanstudio.engine.OpenAssetImporter
+import com.aistudio.rakanstudio.engine.SceneGraphManager
+import com.aistudio.rakanstudio.engine.SmartPrefabLibrary
+import com.aistudio.rakanstudio.engine.UniversalBundleExporter
 import com.aistudio.rakanstudio.lastsoldier.*
 import com.aistudio.rakanstudio.ui.theme.*
 import kotlinx.coroutines.launch
@@ -391,9 +395,12 @@ fun LastSoldierReportDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by pipeline.state.collectAsState()
     var stills by remember { mutableStateOf<List<ShotStillPreview>>(emptyList()) }
     var loadingStills by remember { mutableStateOf(true) }
+    var exportingZip by remember { mutableStateOf(false) }
+    var zipMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         stills = pipeline.captureAllShotStills(420, 236)
@@ -619,6 +626,67 @@ fun LastSoldierReportDialog(
                             ) {
                                 Text("حالة الدفعات", color = PaperText)
                             }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                if (exportingZip) return@Button
+                                exportingZip = true
+                                zipMessage = null
+                                scope.launch {
+                                    runCatching {
+                                        val appCtx = context.applicationContext
+                                        val prefabs = SmartPrefabLibrary(appCtx)
+                                        val graph = SceneGraphManager(appCtx)
+                                        val importer = OpenAssetImporter(appCtx)
+                                        val exporter = UniversalBundleExporter(appCtx)
+                                        val sceneDoc = graph.loadOrSeedScene(prefabs)
+                                        val res = exporter.exportProductionBundle(
+                                            sceneJson = graph.exportSceneJson(sceneDoc),
+                                            prefabsJson = prefabs.exportLibraryJson(),
+                                            assetProfilesJson = importer.exportProfilesJson(),
+                                        )
+                                        zipMessage = "تم حفظ ${res.fileName} (${res.entryCount} ملف)"
+                                        exporter.shareZip(res)
+                                    }.onFailure { err ->
+                                        zipMessage = "تعذّر إنشاء حزمة ZIP: ${err.message}"
+                                    }
+                                    exportingZip = false
+                                }
+                            },
+                            enabled = !exportingZip,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AccentEmerald,
+                                contentColor = ObsidianNight,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("last_soldier_export_zip_bundle_button"),
+                        ) {
+                            if (exportingZip) {
+                                CircularProgressIndicator(
+                                    color = ObsidianNight,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(Icons.Outlined.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (exportingZip) "جارٍ تجهيز حزمة ZIP..." else "تصدير حزمة ZIP كاملة",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        zipMessage?.let { msg ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (msg.startsWith("تعذّر")) AccentCoral else AccentEmerald,
+                            )
                         }
                     }
                 }

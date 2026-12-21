@@ -49,6 +49,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun LastSoldierScreen(
     onBack: () -> Unit,
+    onOpenEngineWorkshop: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val timeline = remember { LastSoldierTimeline() }
@@ -190,6 +191,15 @@ fun LastSoldierScreen(
                     borderColor = if (showInspector) AmberBorder else BorderWarm,
                     onClick = { showInspector = !showInspector },
                     modifier = Modifier.testTag("last_soldier_inspector_toggle_button"),
+                )
+                HudSquareIconButton(
+                    icon = Icons.Outlined.Hub,
+                    contentDescription = "ورشة المحرك المفتوح",
+                    tint = AccentPurple,
+                    containerColor = AccentPurpleBg,
+                    borderColor = AccentPurple.copy(alpha = 0.55f),
+                    onClick = onOpenEngineWorkshop,
+                    modifier = Modifier.testTag("last_soldier_engine_workshop_button"),
                 )
                 HudSquareIconButton(
                     icon = Icons.Outlined.PhotoLibrary,

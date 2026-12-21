@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THE LAST SOLDIER — Rakan Open Engine (Three.js)</title>
+  <style>
+    body { margin: 0; background: #0a0c10; color: #f3f4f6; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud { position: fixed; top: 12px; left: 12px; background: rgba(13,16,23,.82); border: 1px solid rgba(255,255,255,.15); padding: 10px 14px; border-radius: 12px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div id="hud">THE LAST SOLDIER · <span id="shot">SH01</span> · Frame <span id="frame">0</span>/2159</div>
+  <script type="module">
+    import { SceneManager } from './src/core/SceneManager.js';
+    const app = new SceneManager(document.body);
+    app.startPreview();
+  </script>
+</body>
+</html>
