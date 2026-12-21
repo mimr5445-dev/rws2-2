@@ -67,6 +67,7 @@ android {
         }
 
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
+        buildConfigField("String", "RAKAN_REPO", "\"$repoSlug\"")
         buildConfigField("String", "UPDATE_RELEASES_PAGE", "\"$updateReleasesPage\"")
         buildConfigField("String", "APP_CHANNEL", "\"stable\"")
         buildConfigField("boolean", "SIGNED_WITH_RELEASE_KEY", hasReleaseSigning.toString())

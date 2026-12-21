@@ -24,6 +24,8 @@ import com.aistudio.rakanstudio.ui.components.GridBackdrop
 import com.aistudio.rakanstudio.ui.components.StatusPillBadge
 import com.aistudio.rakanstudio.ui.components.TintedIconSquare
 import com.aistudio.rakanstudio.ui.theme.*
+import com.aistudio.rakanstudio.ui.viewmodel.UpdateStatus
+import com.aistudio.rakanstudio.ui.viewmodel.UpdateUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -38,6 +40,9 @@ fun ReleasesScreen(
     versionName: String,
     versionCode: Int,
     onBack: () -> Unit,
+    updateState: UpdateUiState = UpdateUiState(),
+    onCheckUpdates: () -> Unit = {},
+    onOpenUpdateCenter: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
@@ -65,12 +70,19 @@ fun ReleasesScreen(
 
     fun runLocalCheck() {
         if (checking) return
+        // Real network check against the release manifest (was a fake local delay).
         checking = true
-        lastCheckMessage = "جارٍ التحقق من سلامة الحزمة المحلية..."
-        scope.launch {
-            delay(850)
-            checking = false
-            lastCheckMessage = "تم التحقق: أنت على أحدث إصدار محلي ($versionName · $versionCode)."
+        onCheckUpdates()
+    }
+
+    LaunchedEffect(updateState.status, updateState.lastCheckedAt) {
+        checking = updateState.status == UpdateStatus.Checking
+        lastCheckMessage = when (updateState.status) {
+            UpdateStatus.Checking -> "جارٍ التحقق من آخر إصدار منشور..."
+            UpdateStatus.Available -> "يوجد إصدار جديد: ${updateState.available?.versionName ?: ""}"
+            UpdateStatus.UpToDate -> "أنت على أحدث إصدار منشور ($versionName · $versionCode)."
+            UpdateStatus.Failed -> updateState.error ?: "تعذّر الوصول إلى خادم التحديثات."
+            else -> lastCheckMessage
         }
     }
 
@@ -124,6 +136,73 @@ fun ReleasesScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // Real update status — the old screen used a fake local check and
+                // always claimed "you are up to date", which is misleading.
+                item {
+                    val release = updateState.available
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (release != null) Color(0xFF0C2A18) else SurfaceDark,
+                        border = BorderStroke(
+                            1.dp,
+                            if (release != null) Color(0x6622C55E) else BorderWarm,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TintedIconSquare(
+                                    icon = Icons.Outlined.SystemUpdate,
+                                    tint = if (release != null) Color(0xFF22C55E) else AmberPrimary,
+                                    containerColor = if (release != null) Color(0xFF0C2A18) else AmberDim,
+                                    size = 40.dp,
+                                    iconSize = 20.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (release != null) {
+                                            "تحديث متاح: v${release.versionName}"
+                                        } else {
+                                            "تحديثات التطبيق"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (release != null) Color(0xFF22C55E) else PaperText,
+                                    )
+                                    Text(
+                                        text = if (release != null) {
+                                            "${release.sizeLabel} · جاهز للتنزيل والتثبيت"
+                                        } else {
+                                            "الفحص الحقيقي يتم الآن من خادم الإصدارات"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PaperSoft,
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onOpenUpdateCenter,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("releases_open_update_center"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF22C55E),
+                                    contentColor = Color(0xFF052E14),
+                                ),
+                            ) {
+                                Icon(Icons.Outlined.Download, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("فتح مركز التحديثات", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 // Cyan "What's New" Banner Card
                 item {
                     Surface(

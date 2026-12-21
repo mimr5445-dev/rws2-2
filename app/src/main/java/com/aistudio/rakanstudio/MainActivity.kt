@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -69,6 +70,12 @@ class MainActivity : ComponentActivity() {
                     // One shared update center instance for the whole app session.
                     val updateViewModel: UpdateViewModel = viewModel()
                     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+                    // Re-check silently whenever the app comes back to the front
+                    // (throttled), so a new release is noticed without opening Settings.
+                    LifecycleResumeEffect(Unit) {
+                        updateViewModel.checkIfStale()
+                        onPauseOrDispose { }
+                    }
 
                     NavHost(
                         navController = navController,
@@ -150,6 +157,9 @@ class MainActivity : ComponentActivity() {
                                 versionName = BuildConfig.VERSION_NAME,
                                 versionCode = BuildConfig.VERSION_CODE,
                                 onBack = { navController.popBackStack() },
+                                updateState = updateState,
+                                onCheckUpdates = { updateViewModel.checkForUpdates(silent = false) },
+                                onOpenUpdateCenter = { navController.navigate(SettingsRoute) },
                             )
                         }
 

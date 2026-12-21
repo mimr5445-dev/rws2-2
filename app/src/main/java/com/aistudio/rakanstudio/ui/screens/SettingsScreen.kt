@@ -138,6 +138,10 @@ fun SettingsScreen(
                 }
 
                 item {
+                    DiagnosticsCard(state = state, onRecheck = { viewModel.checkForUpdates(silent = false) })
+                }
+
+                item {
                     SectionHeading(icon = Icons.Outlined.History, title = "سجل التحديثات", subtitle = "كل إصدار وما أُضيف فيه")
                 }
 
@@ -254,6 +258,114 @@ fun SettingsScreen(
                 TextButton(onClick = { showPermissionDialog = false }) { Text("لاحقًا", color = PaperSoft) }
             },
         )
+    }
+}
+
+@Composable
+private fun DiagnosticsCard(state: UpdateUiState, onRecheck: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val serverLatest = state.manifest?.latest
+    val timeLabel = state.lastCheckedAt?.let { millis ->
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(millis))
+    } ?: "—"
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceElevated,
+        border = BorderStroke(1.dp, BorderWarm),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BugReport,
+                        contentDescription = null,
+                        tint = CyanBright,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "تشخيص التحديثات",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = PaperText,
+                    )
+                }
+                Text(
+                    text = if (expanded) "إخفاء" else "تفاصيل",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanBright,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("update_diagnostics_toggle"),
+                )
+            }
+
+            InfoRow("آخر فحص", timeLabel)
+            InfoRow(
+                "أحدث إصدار على الخادم",
+                if (serverLatest != null) "${serverLatest.versionName} (${serverLatest.versionCode})" else "غير متاح",
+                valueColor = if (serverLatest != null && serverLatest.versionCode > state.currentVersionCode) UpdateGreen else PaperText,
+            )
+            InfoRow("الإصدار المثبّت", "${state.currentVersionName} (${state.currentVersionCode})")
+
+            if (expanded) {
+                state.lastSource?.let { source ->
+                    Text(
+                        text = "المصدر: $source",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = OutfitLatin,
+                            fontSize = 9.sp,
+                        ),
+                        color = MistMuted,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SurfaceNight3,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        val lines = state.diagnostics.takeLast(12).ifEmpty { listOf("لا يوجد سجل بعد — اضغط «فحص الآن».") }
+                        lines.forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = OutfitLatin,
+                                    fontSize = 9.sp,
+                                ),
+                                color = PaperSoft,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onRecheck)
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "فحص الآن",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CyanBright,
+                    )
+                }
+            }
+        }
     }
 }
 
