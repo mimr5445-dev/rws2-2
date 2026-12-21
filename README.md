@@ -32,6 +32,24 @@ Native **Kotlin + Jetpack Compose** rewrite of `mimr5445-dev/rws2` (**Rakan Moti
 - Video file export (MP4/WebM) is not implemented in this rewrite.
 - No cloud backup, multi-device sync, or Google Sign-In is configured.
 
+
+## Settings & In-App Updates
+
+- **الإعدادات ← التحديثات** (Settings → Updates): a full update center inside the app.
+  - Lists every published version with what was added (`update.json` manifest, newest first).
+  - Shows the download size, a green progress bar (percentage + transferred/total + speed).
+  - Tapping **«تحميل»** asks *«هل تريد التحديث؟»*, downloads with SHA-256 verification, then hands
+    the APK to the **system package installer** via `FileProvider` + `ACTION_VIEW` — the install runs
+    in the installer's own process, so it keeps going even if the app is paused or killed.
+  - Signed with a single permanent release key, so updates install **over** the current app.
+
+- **Automation**: every push to `main` builds, signs and publishes a new `vX.Y.Z` release plus
+  `update.json` (see `.github/workflows/release.yml`). The app reads the stable URL
+  `releases/latest/download/update.json` and notifies you when a newer `versionCode` exists.
+
+- **Read this before changing anything**: [`AGENTS.md`](AGENTS.md) — pipeline, versioning rules,
+  signing secrets, and the "install outside the app" rule.
+
 ## Tech Stack
 
 - Kotlin 2.2.10, AGP 9.1.1, Jetpack Compose + Material 3

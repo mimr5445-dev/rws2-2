@@ -1,0 +1,70 @@
+name: Branch Build
+
+# Compile-check every non-main branch. Publishing releases happens only in
+# `release.yml` (main branch), this workflow just proves the code builds and
+# reports failures to the "CI build logs" issue so an agent can read them.
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false"
+
+jobs:
+  build:
+    name: Assemble debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate debug keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build
+        run: |
+          exec > >(tee -a build.log) 2>&1
+          set -x
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Report failure to CI issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Branch build failed — \`${GITHUB_REF_NAME}\` @ \`${GITHUB_SHA:0:7}\`"
+            echo ""
+            echo '```'
+            tail -c 45000 build.log 2>/dev/null || echo "no build.log"
+            echo '```'
+          } > /tmp/comment.md
+          NUM=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
+                 --jq '[.[] | select(.title=="CI build logs")][0].number // empty')
+          if [ -z "$NUM" ]; then
+            NUM=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/issues" \
+                    -f title="CI build logs" \
+                    -f body="Target of automated build diagnostics." --jq .number)
+          fi
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUM}/comments" -F body=@/tmp/comment.md --jq .html_url
