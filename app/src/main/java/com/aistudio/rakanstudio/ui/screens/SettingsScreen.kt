@@ -47,9 +47,14 @@ fun SettingsScreen(
     var showConfirmDialog by remember { mutableStateOf(false) }
     var showPermissionDialog by remember { mutableStateOf(false) }
 
-    // Refresh the update feed every time the user opens Settings.
+    // Refresh the update feed every time the user opens Settings — unless a
+    // download / pending install is already in flight.
     LaunchedEffect(Unit) {
-        if (state.lastCheckedAt == null) viewModel.checkForUpdates(silent = false)
+        val current = viewModel.state.value
+        val busy = current.status == UpdateStatus.Downloading ||
+            current.status == UpdateStatus.ReadyToInstall ||
+            current.status == UpdateStatus.InstallLaunched
+        if (!busy) viewModel.checkForUpdates(silent = false)
     }
     LaunchedEffect(state.status) {
         if (state.status == UpdateStatus.NeedsPermission) showPermissionDialog = true
