@@ -45,6 +45,8 @@ data class UpdateUiState(
     val lastCheckedAt: Long? = null,
     val autoCheckOnStart: Boolean = true,
     val installedSigningSha256: String? = null,
+    val diagnostics: List<String> = emptyList(),
+    val lastSource: String? = null,
 ) {
     val progressFraction: Float
         get() = when {
@@ -82,6 +84,19 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Called on app resume: checks silently if the last check is old. */
+    fun checkIfStale(maxAgeMs: Long = 10 * 60 * 1000L) {
+        if (!_state.value.autoCheckOnStart) return
+        val last = _state.value.lastCheckedAt
+        if (last == null || System.currentTimeMillis() - last > maxAgeMs) {
+            val busy = _state.value.status == UpdateStatus.Downloading ||
+                _state.value.status == UpdateStatus.ReadyToInstall ||
+                _state.value.status == UpdateStatus.InstallLaunched ||
+                _state.value.status == UpdateStatus.Checking
+            if (!busy) checkForUpdates(silent = true)
+        }
+    }
+
     fun setAutoCheckOnStart(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
         _state.update { it.copy(autoCheckOnStart = enabled) }
@@ -94,11 +109,14 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
         checkJob = viewModelScope.launch {
             runCatching { repository.fetchManifest() }
-                .onSuccess { manifest ->
+                .onSuccess { outcome ->
+                    val manifest = outcome.manifest
                     val available = repository.selectAvailable(manifest, BuildConfig.VERSION_CODE)
                     _state.update { current ->
                         current.copy(
                             manifest = manifest,
+                            diagnostics = outcome.log,
+                            lastSource = outcome.source,
                             available = available,
                             status = if (available != null) UpdateStatus.Available else UpdateStatus.UpToDate,
                             error = null,
@@ -116,6 +134,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                                 status = if (silent && current.available != null) current.status else UpdateStatus.Failed,
                                 error = throwable.message ?: "تعذّر الوصول إلى خادم التحديثات",
                                 lastCheckedAt = System.currentTimeMillis(),
+                                diagnostics = current.diagnostics + "— انتهت كل المحاولات —",
                             )
                         }
                     }
