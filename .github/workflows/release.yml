@@ -1,0 +1,390 @@
+name: Release APK
+
+# ---------------------------------------------------------------------------
+# One pipeline for everything (see AGENTS.md):
+#   * push to `main`  -> build a signed release, bump the version, publish the
+#                        APK + update.json so phones see a new update.
+#   * manual run      -> same, plus a build report posted to the "CI build logs"
+#                        issue (logs are the only way to debug without UI access).
+# Signing always uses the permanent keystore from repository secrets, so every
+# release installs over the previous one.
+# ---------------------------------------------------------------------------
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: "Build and verify only (do not publish a release)"
+        type: boolean
+        default: false
+      bump:
+        description: "Version bump for this release"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false"
+
+jobs:
+  release:
+    name: Build signed release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      # ---------------------------------------------------------------- signing
+      - name: Resolve permanent release signing key
+        env:
+          KS_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_RAKAN_KEYSTORE_BASE64: ${{ secrets.RAKAN_KEYSTORE_BASE64 }}
+          KS_SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KS_RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KS_KEYSTORE: ${{ secrets.KEYSTORE }}
+          KS_KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
+          KS_KEYSTORE_JKS_BASE64: ${{ secrets.KEYSTORE_JKS_BASE64 }}
+          KS_KEYSTORE_JKS: ${{ secrets.KEYSTORE_JKS }}
+          KS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KS_RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+          KS_KEYSTORE_DATA: ${{ secrets.KEYSTORE_DATA }}
+          KS_ANDROID_KEYSTORE_FILE: ${{ secrets.ANDROID_KEYSTORE_FILE }}
+          KS_SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KS_RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          PW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          PW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          PW_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PW_RAKAN_KEYSTORE_PASSWORD: ${{ secrets.RAKAN_KEYSTORE_PASSWORD }}
+          PW_SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          PW_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          PW_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          PW_KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          AL_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          AL_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          AL_RAKAN_KEY_ALIAS: ${{ secrets.RAKAN_KEY_ALIAS }}
+          AL_KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          AL_ALIAS: ${{ secrets.ALIAS }}
+          AL_SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          AL_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KP_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KP_RAKAN_KEY_PASSWORD: ${{ secrets.RAKAN_KEY_PASSWORD }}
+          KP_SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          KP_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KP_KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/signing-report.md"
+          echo "### Signing secret resolution" > "$REPORT"
+          echo "" >> "$REPORT"
+          echo "| group | candidates |" >> "$REPORT"
+          echo "|---|---|" >> "$REPORT"
+
+          first_set() {
+            for name in "$@"; do
+              if [ -n "${!name:-}" ]; then printf '%s' "$name"; return 0; fi
+            done
+            return 1
+          }
+
+          KS_NAME=$(first_set KS_KEYSTORE_BASE64 KS_KEYSTORE_B64 KS_ANDROID_KEYSTORE_BASE64 \
+            KS_RAKAN_KEYSTORE_BASE64 KS_SIGNING_KEYSTORE_BASE64 KS_RELEASE_KEYSTORE_BASE64 \
+            KS_KEYSTORE KS_KEYSTORE_FILE KS_KEYSTORE_JKS_BASE64 KS_KEYSTORE_JKS \
+            KS_ANDROID_KEYSTORE KS_RELEASE_KEYSTORE KS_KEYSTORE_DATA KS_ANDROID_KEYSTORE_FILE \
+            KS_SIGNING_KEY KS_RELEASE_KEY || true)
+          PW_NAME=$(first_set PW_KEYSTORE_PASSWORD PW_STORE_PASSWORD PW_ANDROID_KEYSTORE_PASSWORD \
+            PW_RAKAN_KEYSTORE_PASSWORD PW_SIGNING_STORE_PASSWORD PW_RELEASE_STORE_PASSWORD \
+            PW_KEYSTORE_PASS PW_KEY_STORE_PASSWORD || true)
+          AL_NAME=$(first_set AL_KEY_ALIAS AL_ANDROID_KEY_ALIAS AL_RAKAN_KEY_ALIAS \
+            AL_KEYSTORE_KEY_ALIAS AL_ALIAS AL_SIGNING_KEY_ALIAS AL_RELEASE_KEY_ALIAS || true)
+          KP_NAME=$(first_set KP_KEY_PASSWORD KP_ANDROID_KEY_PASSWORD KP_RAKAN_KEY_PASSWORD \
+            KP_SIGNING_KEY_PASSWORD KP_RELEASE_KEY_PASSWORD KP_KEYSTORE_KEY_PASSWORD || true)
+
+          echo "| keystore | ${KS_NAME:-**MISSING**} |" >> "$REPORT"
+          echo "| store password | ${PW_NAME:-**MISSING**} |" >> "$REPORT"
+          echo "| key alias | ${AL_NAME:-auto-detect} |" >> "$REPORT"
+          echo "| key password | ${KP_NAME:-store password} |" >> "$REPORT"
+          cat "$REPORT"
+
+          if [ -z "$KS_NAME" ] || [ -z "$PW_NAME" ]; then
+            echo "::error::No signing keystore/password secret found. Add KEYSTORE_BASE64 (base64 of the .jks) and KEYSTORE_PASSWORD to repository secrets."
+            exit 1
+          fi
+
+          KS_VALUE="${!KS_NAME}"
+          STORE_PASS="${!PW_NAME}"
+          echo "::add-mask::$KS_VALUE"
+          echo "::add-mask::$STORE_PASS"
+
+          mkdir -p "$RUNNER_TEMP/signing"
+          KS_PATH="$RUNNER_TEMP/signing/release.jks"
+          if printf '%s' "$KS_VALUE" | base64 -d > "$KS_PATH" 2>/dev/null && [ -s "$KS_PATH" ]; then
+            echo "keystore decoded from base64" >> "$REPORT"
+          else
+            printf '%s' "$KS_VALUE" > "$KS_PATH"
+            echo "keystore taken as raw bytes" >> "$REPORT"
+          fi
+
+          # Validate + discover the alias when the alias secret is absent.
+          KS_LIST=$(keytool -list -keystore "$KS_PATH" -storepass "$STORE_PASS" 2>&1) || {
+            echo "::error::Cannot open keystore with the provided password"
+            echo '```' >> "$REPORT"; echo "$KS_LIST" >> "$REPORT"; echo '```' >> "$REPORT"
+            exit 1
+          }
+
+          ALIAS=""
+          if [ -n "$AL_NAME" ]; then
+            ALIAS="${!AL_NAME}"
+          else
+            ALIAS=$(keytool -list -keystore "$KS_PATH" -storepass "$STORE_PASS" 2>/dev/null \
+              | awk -F',' '/PrivateKeyEntry/ {print $1}' | head -1 | tr -d ' ')
+          fi
+          if [ -z "$ALIAS" ]; then
+            echo "::error::No private key alias found in keystore"
+            exit 1
+          fi
+          KEY_PASS="${STORE_PASS}"
+          if [ -n "$KP_NAME" ]; then KEY_PASS="${!KP_NAME}"; fi
+
+          if ! keytool -list -keystore "$KS_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" >/dev/null 2>&1; then
+            echo "::error::Alias '$ALIAS' not found in keystore"
+            exit 1
+          fi
+
+          CERT_SHA=$(keytool -list -v -keystore "$KS_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" 2>/dev/null \
+            | awk -F': ' '/SHA256:/ {print $2}' | tr -d ' ' | head -1)
+
+          {
+            echo ""
+            echo "- alias: \`$ALIAS\`"
+            echo "- key algorithm/type: $(keytool -list -keystore "$KS_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" 2>/dev/null | awk -F', ' 'NR==2 {print $1}')"
+            echo "- certificate SHA-256: \`$CERT_SHA\`"
+          } >> "$REPORT"
+
+          {
+            echo "RAKAN_KEYSTORE_FILE=$KS_PATH"
+            echo "RAKAN_KEYSTORE_PASSWORD=$STORE_PASS"
+            echo "RAKAN_KEY_ALIAS=$ALIAS"
+            echo "RAKAN_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+          echo "SIGNING_CERT_SHA256=$CERT_SHA" >> "$GITHUB_ENV"
+          echo "signing resolved: alias=$ALIAS cert=${CERT_SHA:0:16}..."
+
+      # ---------------------------------------------------------------- version
+      - name: Compute next version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BUMP="${{ github.event.inputs.bump || 'patch' }}"
+          JSON=$(python3 scripts/ci/version.py --bump "$BUMP")
+          echo "$JSON"
+          V=$(echo "$JSON" | jq -r .version_name)
+          C=$(echo "$JSON" | jq -r .version_code)
+          T=$(echo "$JSON" | jq -r .tag)
+          P=$(echo "$JSON" | jq -r .prev_tag)
+          {
+            echo "version_name=$V"
+            echo "version_code=$C"
+            echo "tag=$T"
+            echo "prev_tag=$P"
+          } >> "$GITHUB_OUTPUT"
+
+      # ------------------------------------------------------------------ build
+      - name: Build signed release APK
+        run: |
+          set -euo pipefail
+          exec > >(tee -a build.log) 2>&1
+          ./gradlew :app:printSigningInfo --no-daemon \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}"
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}"
+
+      # ------------------------------------------------------ verify + manifest
+      - name: Verify and prepare artifacts
+        id: artifacts
+        run: |
+          set -euo pipefail
+          exec > >(tee -a build.log) 2>&1
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT=$(ls -d "$SDK/build-tools/"* 2>/dev/null | sort -V | tail -1)
+          V="${{ steps.version.outputs.version_name }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          mkdir -p dist
+          APK="dist/RakanStudio-v${V}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+
+          "$BT/apksigner" verify --verbose --print-certs "$APK" > dist/signature.txt 2>&1
+          cat dist/signature.txt
+          if ! grep -q "Verifies" dist/signature.txt; then
+            echo "::error::APK signature verification failed"
+            exit 1
+          fi
+          APK_CERT=$("$BT/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest/ {print $2}' | head -1)
+          if [ -n "${SIGNING_CERT_SHA256:-}" ] && [ "$(echo "$APK_CERT" | tr -d ':' | tr 'A-F' 'a-f')" != "$(echo "$SIGNING_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')" ]; then
+            echo "::error::APK is not signed by the configured permanent key"
+            exit 1
+          fi
+
+          "$BT/aapt2" dump badging "$APK" > dist/badging.txt 2>&1 || true
+          head -3 dist/badging.txt
+
+          SIZE=$(stat -c%s "$APK")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/RakanStudio-v${V}.apk"
+
+          PREV_MANIFEST=""
+          PREV_TAG="${{ steps.version.outputs.prev_tag }}"
+          if [ -n "$PREV_TAG" ]; then
+            mkdir -p prev
+            gh release download "$PREV_TAG" --pattern update.json --dir prev --clobber || true
+            [ -f prev/update.json ] && PREV_MANIFEST="prev/update.json"
+          fi
+
+          python3 scripts/ci/make_manifest.py \
+            --version-name "$V" \
+            --version-code "${{ steps.version.outputs.version_code }}" \
+            --tag "$TAG" \
+            --apk-url "$APK_URL" \
+            --apk-size "$SIZE" \
+            --sha256 "$SHA" \
+            --prev-tag "$PREV_TAG" \
+            --prev-manifest "$PREV_MANIFEST" \
+            --out dist/update.json
+          cp dist/update.json update.json
+          cat dist/update.json
+
+          {
+            echo "apk_path=$APK"
+            echo "apk_size=$SIZE"
+            echo "apk_sha256=$SHA"
+            echo "apk_url=$APK_URL"
+            echo "apk_cert=$APK_CERT"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ------------------------------------------------------------- publishing
+      - name: Publish GitHub release
+        id: publish
+        if: ${{ github.event.inputs.build_only != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          V="${{ steps.version.outputs.version_name }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          SIZE_MB=$(awk -v s="${{ steps.artifacts.outputs.apk_size }}" 'BEGIN {printf "%.2f", s/1048576}')
+          {
+            echo "## Rakan Studio v${V}"
+            echo ""
+            echo "تحديث جديد جاهز للتثبيت من داخل التطبيق (الإعدادات ← التحديثات)."
+            echo ""
+            echo "**الحجم:** ${SIZE_MB} م.ب · **النسخة:** \`${TAG}\` · **versionCode:** \`${{ steps.version.outputs.version_code }}\`"
+            echo ""
+            echo "### ما الجديد"
+            echo ""
+            jq -r '.latest.notes[] | "- " + .' dist/update.json
+            echo ""
+            echo "### التثبيت"
+            echo ""
+            echo "افتح التطبيق ← الإعدادات ← التحديثات ← «تحميل»، ثم أكمل التثبيت في نافذة مثبّت النظام."
+            echo "يمكنك أيضاً تنزيل الملف مباشرة من الأسفل وتثبيته يدوياً."
+            echo ""
+            echo "<details><summary>تفاصيل التحقق</summary>"
+            echo ""
+            echo '```'
+            echo "SHA-256: ${{ steps.artifacts.outputs.apk_sha256 }}"
+            echo "signing cert SHA-256: ${{ steps.artifacts.outputs.apk_cert }}"
+            cat dist/signature.txt
+            echo '```'
+            echo ""
+            echo "</details>"
+          } > release-body.md
+          gh release create "$TAG" dist/RakanStudio-v*.apk dist/update.json \
+            --title "Rakan Studio v${V}" \
+            --notes-file release-body.md \
+            --latest
+          echo "release_url=$(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_OUTPUT"
+
+      # ------------------------------------------------------------------ report
+      - name: Build report
+        if: always()
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/report.md"
+          {
+            echo "## Release pipeline — run ${GITHUB_RUN_ID} (${{ github.event_name }})"
+            echo ""
+            if [ -f "$RUNNER_TEMP/signing-report.md" ]; then cat "$RUNNER_TEMP/signing-report.md"; fi
+            echo ""
+            echo "- version: \`${{ steps.version.outputs.version_name }}\` (code \`${{ steps.version.outputs.version_code }}\`, tag \`${{ steps.version.outputs.tag }}\`)"
+            echo "- previous tag: \`${{ steps.version.outputs.prev_tag }}\`"
+            echo "- apk: \`${{ steps.artifacts.outputs.apk_path }}\` (${{ steps.artifacts.outputs.apk_size }} bytes)"
+            echo "- apk sha256: \`${{ steps.artifacts.outputs.apk_sha256 }}\`"
+            echo "- release: ${{ steps.publish.outputs.release_url }}"
+            echo ""
+            if [ -f build.log ]; then
+              echo "<details><summary>build log tail</summary>"
+              echo ""
+              echo '```'
+              tail -c 40000 build.log
+              echo '```'
+              echo "</details>"
+            fi
+          } > "$REPORT"
+          cp "$REPORT" report.md
+
+      - name: Post report to CI issue
+        if: always() && (github.event_name == 'workflow_dispatch' || failure())
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NUM=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
+                 --jq '[.[] | select(.title=="CI build logs")][0].number // empty')
+          if [ -z "$NUM" ]; then
+            NUM=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/issues" \
+                    -f title="CI build logs" \
+                    -f body="Target of automated build diagnostics." --jq .number)
+          fi
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUM}/comments" -F body=@report.md --jq .html_url
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-${{ github.run_number }}
+          path: |
+            dist/*.apk
+            dist/update.json
+            build.log
+          retention-days: 30

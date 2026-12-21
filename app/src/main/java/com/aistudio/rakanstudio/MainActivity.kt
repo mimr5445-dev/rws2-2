@@ -22,10 +22,12 @@ import com.aistudio.rakanstudio.ui.screens.HubScreen
 import com.aistudio.rakanstudio.ui.screens.LastSoldierScreen
 import com.aistudio.rakanstudio.ui.screens.MotionStudioScreen
 import com.aistudio.rakanstudio.ui.screens.ReleasesScreen
+import com.aistudio.rakanstudio.ui.screens.SettingsScreen
 import com.aistudio.rakanstudio.ui.theme.RakanStudioTheme
 import com.aistudio.rakanstudio.ui.viewmodel.ConstitutionTab
 import com.aistudio.rakanstudio.ui.viewmodel.ConstitutionViewModel
 import com.aistudio.rakanstudio.ui.viewmodel.StudioViewModel
+import com.aistudio.rakanstudio.ui.viewmodel.UpdateViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -45,6 +47,9 @@ data class ConstitutionRoute(val initialTab: String = "CHAPTERS")
 object ReleasesRoute
 
 @Serializable
+object SettingsRoute
+
+@Serializable
 object BedroomFilmRoute
 
 @Serializable
@@ -61,6 +66,9 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     val navController = rememberNavController()
                     val savedProjects by app.localRepository.projects.collectAsStateWithLifecycle(initialValue = emptyList())
+                    // One shared update center instance for the whole app session.
+                    val updateViewModel: UpdateViewModel = viewModel()
+                    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
                     NavHost(
                         navController = navController,
@@ -78,6 +86,9 @@ class MainActivity : ComponentActivity() {
                                 onOpenReleases = { navController.navigate(ReleasesRoute) },
                                 onOpenBedroomFilm = { navController.navigate(BedroomFilmRoute) },
                                 onOpenLastSoldier = { navController.navigate(LastSoldierRoute) },
+                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                updateAvailable = updateState.hasPendingUpdate,
+                                updateVersionLabel = updateState.available?.versionName,
                             )
                         }
 
@@ -123,6 +134,13 @@ class MainActivity : ComponentActivity() {
                             )
                             ConstitutionScreen(
                                 viewModel = vm,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable<SettingsRoute> {
+                            SettingsScreen(
+                                viewModel = updateViewModel,
                                 onBack = { navController.popBackStack() },
                             )
                         }

@@ -114,6 +114,9 @@ fun HubScreen(
     onOpenReleases: () -> Unit,
     onOpenBedroomFilm: () -> Unit = {},
     onOpenLastSoldier: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    updateAvailable: Boolean = false,
+    updateVersionLabel: String? = null,
 ) {
     val bundle = catalogRepo.bundle
     val context = LocalContext.current
@@ -852,29 +855,78 @@ fun HubScreen(
                     }
                 }
 
-                // Floating Releases Pill anchored at bottom-end (Screenshot 2/5/8/9)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = SurfaceHudSolid,
-                    border = BorderStroke(1.dp, BorderWarmStrong),
+                // Floating Settings + Releases pills anchored at bottom-end
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onOpenReleases)
-                        .testTag("hub_releases_pill"),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    // Settings entry — hosts the app's update center.
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (updateAvailable) Color(0xFF0C2A18) else SurfaceHudSolid,
+                        border = BorderStroke(
+                            1.dp,
+                            if (updateAvailable) Color(0x6622C55E) else BorderWarmStrong,
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenSettings)
+                            .testTag("hub_settings_pill"),
                     ) {
-                        Text(
-                            text = stringResource(R.string.hub_releases_pill),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PaperText,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = null,
+                                tint = if (updateAvailable) Color(0xFF22C55E) else PaperText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "الإعدادات",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PaperText,
+                            )
+                            if (updateAvailable && !updateVersionLabel.isNullOrBlank()) {
+                                StatusPillBadge(
+                                    text = "v$updateVersionLabel",
+                                    tint = Color(0xFF22C55E),
+                                    containerColor = Color(0xFF0C2A18),
+                                    borderColor = Color(0x6622C55E),
+                                    useLatinFont = true,
+                                )
+                            }
+                        }
+                    }
+
+                    // Floating Releases Pill anchored at bottom-end (Screenshot 2/5/8/9)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SurfaceHudSolid,
+                        border = BorderStroke(1.dp, BorderWarmStrong),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenReleases)
+                            .testTag("hub_releases_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hub_releases_pill),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PaperText,
+                            )
+                        }
                     }
                 }
             }
