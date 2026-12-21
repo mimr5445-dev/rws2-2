@@ -10,6 +10,7 @@ import com.aistudio.rakanstudio.update.AppSigningInfo
 import com.aistudio.rakanstudio.update.UpdateManifest
 import com.aistudio.rakanstudio.update.UpdateRelease
 import com.aistudio.rakanstudio.update.UpdateRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,12 +110,14 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                     prefs.edit().putBoolean(KEY_SEEN_FIRST_CHECK, true).apply()
                 }
                 .onFailure { throwable ->
-                    _state.update { current ->
-                        current.copy(
-                            status = if (silent && current.available != null) current.status else UpdateStatus.Failed,
-                            error = throwable.message ?: "تعذّر الوصول إلى خادم التحديثات",
-                            lastCheckedAt = System.currentTimeMillis(),
-                        )
+                    if (throwable !is CancellationException) {
+                        _state.update { current ->
+                            current.copy(
+                                status = if (silent && current.available != null) current.status else UpdateStatus.Failed,
+                                error = throwable.message ?: "تعذّر الوصول إلى خادم التحديثات",
+                                lastCheckedAt = System.currentTimeMillis(),
+                            )
+                        }
                     }
                 }
         }
@@ -169,12 +172,15 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 launchInstaller(file)
             }.onFailure { throwable ->
-                _state.update {
-                    it.copy(
-                        status = UpdateStatus.Failed,
-                        error = throwable.message ?: "فشل تنزيل حزمة التحديث",
-                        speedBytesPerSecond = 0L,
-                    )
+                // A user-initiated cancel is not an error: keep the "available" state.
+                if (throwable !is CancellationException) {
+                    _state.update {
+                        it.copy(
+                            status = UpdateStatus.Failed,
+                            error = throwable.message ?: "فشل تنزيل حزمة التحديث",
+                            speedBytesPerSecond = 0L,
+                        )
+                    }
                 }
             }
         }
