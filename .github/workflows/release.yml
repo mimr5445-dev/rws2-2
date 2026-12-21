@@ -56,6 +56,88 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v4
 
+      # ------------------------------------------------------ integrity guard
+      # Export tools (Google AI Studio / Android Studio) can replace the whole
+      # tree and silently drop the update pipeline. Restore it from the newest
+      # release tag; refuse to publish a build whose update wiring is broken.
+      - name: Guard critical update-pipeline files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          exec > >(tee -a build.log) 2>&1
+
+          CRITICAL_FILES=(
+            .github/workflows/release.yml
+            .github/workflows/branch-build.yml
+            scripts/ci/version.py
+            scripts/ci/make_manifest.py
+            release-notes.json
+            AGENTS.md
+            GEMINI.md
+            restore-pipeline.sh
+            app/src/main/java/com/aistudio/rakanstudio/update/UpdateModels.kt
+            app/src/main/java/com/aistudio/rakanstudio/update/UpdateRepository.kt
+            app/src/main/java/com/aistudio/rakanstudio/update/ApkUpdateManager.kt
+            app/src/main/java/com/aistudio/rakanstudio/update/AppSigningInfo.kt
+            app/src/main/java/com/aistudio/rakanstudio/ui/screens/SettingsScreen.kt
+            app/src/main/java/com/aistudio/rakanstudio/ui/viewmodel/UpdateViewModel.kt
+            app/src/main/res/xml/file_paths.xml
+          )
+
+          missing=()
+          for f in "${CRITICAL_FILES[@]}"; do
+            if [ -e "$f" ]; then echo "guard: OK      $f"; else echo "guard: MISSING $f"; missing+=("$f"); fi
+          done
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            git fetch --tags --force origin > /dev/null 2>&1 || true
+            REF=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+            echo "guard: attempting auto-restore from '${REF:-<none>}'"
+            if [ -n "$REF" ]; then
+              restored=0
+              for f in "${missing[@]}"; do
+                if git cat-file -e "$REF:$f" 2>/dev/null && git checkout "$REF" -- "$f" 2>/dev/null; then
+                  echo "guard: RESTORED $f"
+                  restored=$((restored + 1))
+                else
+                  echo "guard: cannot restore $f"
+                fi
+              done
+              if [ "$restored" -gt 0 ]; then
+                git -c user.name="rakan-ci" -c user.email="ci@rakan.local"                   commit -q -m "chore(ci): auto-restore update pipeline files" || true
+                git push origin "HEAD:main" || echo "guard: push of restored files refused (continuing)"
+              fi
+            fi
+          fi
+
+          # Integration hooks inside files that usually still exist.
+          hook_fail=0
+          check_hook() {
+            local file="$1" pattern="$2" label="$3"
+            if [ -f "$file" ] && grep -qF -- "$pattern" "$file"; then
+              echo "guard: OK      $label"
+            else
+              echo "guard: BROKEN  $label  (missing '$pattern' in $file)"
+              hook_fail=1
+            fi
+          }
+          check_hook app/src/main/java/com/aistudio/rakanstudio/MainActivity.kt "SettingsRoute" "MainActivity ← SettingsRoute"
+          check_hook app/src/main/java/com/aistudio/rakanstudio/MainActivity.kt "UpdateViewModel" "MainActivity ← UpdateViewModel"
+          check_hook app/src/main/java/com/aistudio/rakanstudio/ui/screens/HubScreen.kt "onOpenSettings" "HubScreen ← onOpenSettings"
+          check_hook app/src/main/AndroidManifest.xml "REQUEST_INSTALL_PACKAGES" "Manifest ← REQUEST_INSTALL_PACKAGES"
+          check_hook app/src/main/AndroidManifest.xml "updates" "Manifest ← FileProvider"
+          check_hook app/build.gradle.kts "UPDATE_MANIFEST_URL" "Gradle ← UPDATE_MANIFEST_URL"
+          check_hook app/build.gradle.kts "releaseConfig" "Gradle ← releaseConfig"
+
+          if [ "$hook_fail" -ne 0 ]; then
+            cat <<'EOM'
+          ::error::Update wiring is missing from the app sources. Refusing to publish a build without the update center.
+          Fix locally with:  ./restore-pipeline.sh --check   (then see AGENTS.md section 7)
+          EOM
+            exit 1
+          fi
+
       # ---------------------------------------------------------------- signing
       - name: Resolve permanent release signing key
         env:

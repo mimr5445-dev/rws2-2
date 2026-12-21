@@ -1,5 +1,15 @@
 # Rakan Studio (Android)
 
+> ### 🚫 قبل أي تعديل أو رفع — لا تحذف ملفات التحديث والنشر
+> `.github/` · `scripts/ci/` · `AGENTS.md` · `GEMINI.md` · `restore-pipeline.sh` ·
+> `release-notes.json` · `app/src/main/java/com/aistudio/rakanstudio/update/` ·
+> `SettingsScreen.kt` · `UpdateViewModel.kt` · `app/src/main/res/xml/file_paths.xml`
+>
+> أدوات التصدير قد تحذفها عند رفع شجرة مشروع كاملة، فيتوقف وصول التحديثات للهاتف.
+> **بعد كل تصدير:** `./restore-pipeline.sh --check` — وللاستعادة: `./restore-pipeline.sh`
+>
+> التفاصيل الكاملة: [`AGENTS.md`](AGENTS.md) · [`GEMINI.md`](GEMINI.md)
+
 Native **Kotlin + Jetpack Compose** rewrite of `mimr5445-dev/rws2` (**Rakan Motion Studio v5.0.0**), preserving the Arabic RTL visual identity, production studios, catalog, interactive scene studio, and constitution room.
 
 ## Core Features
