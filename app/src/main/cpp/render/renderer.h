@@ -49,7 +49,7 @@ public:
 
 private:
     GLuint buildProgram(const char* vs, const char* fs, const char* label);
-    GLuint uploadTexture(const ImageData& img);
+    GLuint uploadTexture(const GltfTexture& tex);
 
     // programs
     GLuint progLit = 0;     // skinned/static lit mesh
@@ -60,7 +60,7 @@ private:
         GLint uProj, uView, uModel, uBaseColor, uMetallic, uRoughness, uUseTex, uTex;
         GLint uHemiSky, uHemiGround, uHemiInt, uKeyColor, uKeyDir, uKeyInt;
         GLint uFillColor, uFillDir, uFillInt, uRimColor, uRimInt;
-        GLint uFogColor, uFogDensity, uCamPos, uTint, uSkinned;
+        GLint uFogColor, uFogDensity, uCamPos, uExposure, uSkinned;
         GLuint bonesUBO = 0;
         GLuint bonesBinding = 0;
     } lit;
