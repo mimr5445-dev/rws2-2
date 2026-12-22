@@ -42,9 +42,9 @@ target_compile_options(rakan3d PRIVATE
     -Wno-unused-parameter
 )
 
-# draco exposes the "draco" target with its generated feature header
+# draco exposes the "draco::draco" alias (→ draco_static in this configuration)
 target_link_libraries(rakan3d PRIVATE
-    draco
+    draco::draco
     android
     GLESv3
     EGL
