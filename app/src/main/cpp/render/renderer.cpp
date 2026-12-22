@@ -466,8 +466,10 @@ void Renderer::render(const Engine& engine) {
 
             for (const GLPrimitive& gp : gmsh.prims) {
                 glUniform1i(lit.uSkinned, (gp.skinned && skinnedDraw) ? 1 : 0);
-                glUniform4f(lit.uBaseColor, gp.baseColor.x, gp.baseColor.y,
-                            gp.baseColor.z, gp.baseColor.w);
+                glUniform4f(lit.uBaseColor, gp.baseColor.x * a.tint.x,
+                            gp.baseColor.y * a.tint.y,
+                            gp.baseColor.z * a.tint.z,
+                            gp.baseColor.w);
                 glUniform1f(lit.uMetallic, gp.metallic);
                 glUniform1f(lit.uRoughness, gp.roughness);
                 if (gp.texture) {
@@ -565,6 +567,20 @@ void Renderer::render(const Engine& engine) {
             }
         }
     }
+}
+
+bool Renderer::captureFrame(uint8_t* rgbaOut) {
+    if (!ready_ || !rgbaOut) return false;
+    const int w = width_, h = height_;
+    std::vector<uint8_t> tmp((size_t)w * h * 4);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, tmp.data());
+    // flip vertically (GL reads bottom-up)
+    for (int y = 0; y < h; y++) {
+        memcpy(rgbaOut + (size_t)y * w * 4,
+               tmp.data() + (size_t)(h - 1 - y) * w * 4,
+               (size_t)w * 4);
+    }
+    return true;
 }
 
 void Renderer::shutdown() {

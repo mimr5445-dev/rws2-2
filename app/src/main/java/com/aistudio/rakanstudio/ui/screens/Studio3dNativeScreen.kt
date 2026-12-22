@@ -1,8 +1,5 @@
 package com.aistudio.rakanstudio.ui.screens
 
-import android.annotation.SuppressLint
-import android.opengl.GLSurfaceView
-import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +44,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,16 +62,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import com.aistudio.rakanstudio.studio3d.NativeStageController
+import com.aistudio.rakanstudio.studio3d.NativeStageView
 import com.aistudio.rakanstudio.studio3d.RakanNativeEngine
+import com.aistudio.rakanstudio.studio3d.saveBitmapToMovies
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import javax.microedition.khronos.egl.EGLConfig
-import javax.microedition.khronos.opengles.GL10
-import kotlin.math.abs
-import kotlin.math.sqrt
 
 /**
  * استوديو ركان ثلاثي الأبعاد — المحرك الأصلي C++ (OpenGL ES 3 + JNI):
@@ -85,7 +82,6 @@ import kotlin.math.sqrt
 @Composable
 fun Studio3dNativeScreen(
     onBack: () -> Unit,
-    onOpenWeb: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,6 +90,7 @@ fun Studio3dNativeScreen(
     val handle = remember {
         if (RakanNativeEngine.available) RakanNativeEngine.nativeCreate() else 0L
     }
+    val stageController = remember { NativeStageController(handle) }
 
     // ---- حالة الاستوديو ----
     val showLibrary = remember { mutableStateOf(false) }
@@ -113,6 +110,26 @@ fun Studio3dNativeScreen(
     val jointsOn = remember { mutableStateOf(false) }
     val loadedItems = remember { mutableStateMapOf<String, Int>() }
     val statusMsg = remember { mutableStateOf("جاهز — اختر نموذجاً من المكتبة") }
+
+    // ---- استيراد GLB من الجهاز ----
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null && handle != 0L) {
+            statusMsg.value = "جارٍ الاستيراد…"
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = context.contentResolver.openInputStream(uri)!!
+                            .use { it.readBytes() }
+                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "imported"
+                        RakanNativeEngine.nativeLoadAsset(handle, name, name, bytes)
+                    }.getOrDefault(-1)
+                }
+                statusMsg.value = if (ok >= 0) "تم استيراد النموذج ✓" else "تعذّر الاستيراد (يدعم GLB)"
+            }
+        }
+    }
 
     // ---- المكتبة من manifest.json ----
     val libraryItems = remember {
@@ -207,9 +224,6 @@ fun Studio3dNativeScreen(
                     IconButton(onClick = { showSettings.value = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "إعدادات")
                     }
-                    TextButton(onClick = onOpenWeb) {
-                        Text("نسخة الويب", style = MaterialTheme.typography.labelMedium)
-                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color(0xFF0D1116),
@@ -231,7 +245,7 @@ fun Studio3dNativeScreen(
             ) {
                 Text("المحرك الأصلي غير متاح على هذا الجهاز", color = Color.White)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = onOpenWeb) { Text("افتح نسخة الويب") }
+                Text("يحتاج المحرك إلى OpenGL ES 3 — جرّب جهازاً أحدث.", color = Color(0xFFB8C7D9))
             }
             return@Scaffold
         }
@@ -244,13 +258,11 @@ fun Studio3dNativeScreen(
                     .fillMaxWidth()
                     .background(Color(0xFF0A0D11)),
             ) {
-                AndroidView(
+                NativeStageView(
+                    controller = stageController,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("studio3d_gl"),
-                    factory = { ctx ->
-                        NativeGLSurfaceView(ctx, handle).also { view -> view.start() }
-                    },
                 )
                 Text(
                     text = statusMsg.value,
@@ -272,6 +284,24 @@ fun Studio3dNativeScreen(
             ) {
                 OutlinedButton(onClick = { showLibrary.value = true }) {
                     Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("المكتبة")
+                }
+                OutlinedButton(onClick = {
+                    importLauncher.launch(arrayOf("model/gltf-binary", "model/gltf+json", "application/octet-stream"))
+                }) {
+                    Text("استيراد GLB")
+                }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val bmp = withContext(Dispatchers.IO) { stageController.captureFrameBlocking() }
+                        val saved = if (bmp != null) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { saveBitmapToMovies(context, bmp, "rakan-studio") }.getOrNull()
+                            }
+                        } else null
+                        statusMsg.value = if (saved != null) "📷 حُفظت اللقطة" else "تعذّر حفظ اللقطة"
+                    }
+                }) {
+                    Text("لقطة")
                 }
                 OutlinedButton(onClick = {
                     val clip = currentClip.value.ifEmpty { currentClips.value.firstOrNull().orEmpty() }
@@ -529,106 +559,3 @@ data class StudioAssetItem(
     }
 }
 
-/** GLSurfaceView مع الإيماءات: مدار/سحب/تكبير/نقر */
-private class NativeGLSurfaceView(
-    context: android.content.Context,
-    private val handle: Long,
-) : GLSurfaceView(context) {
-
-    private var lastX = 0f
-    private var lastY = 0f
-    private var lastDist = 0f
-    private var downTime = 0L
-    private var moved = false
-
-    fun start() {
-        setEGLContextClientVersion(3)
-        setEGLConfigChooser(8, 8, 8, 8, 24, 0)
-        preserveEGLContextOnPause = true
-        setRenderer(NativeRenderer(handle))
-        renderMode = RENDERMODE_CONTINUOUSLY
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                lastX = event.x
-                lastY = event.y
-                downTime = System.currentTimeMillis()
-                moved = false
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                if (event.pointerCount == 2) {
-                    val dx = event.getX(0) - event.getX(1)
-                    val dy = event.getY(0) - event.getY(1)
-                    lastDist = sqrt(dx * dx + dy * dy)
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (event.pointerCount == 1) {
-                    val dx = event.x - lastX
-                    val dy = event.y - lastY
-                    if (abs(dx) + abs(dy) > 2f) moved = true
-                    RakanNativeEngine.nativeTouch(handle, 0, 0f, 0f, dx, dy, 0f)
-                    lastX = event.x
-                    lastY = event.y
-                } else if (event.pointerCount == 2) {
-                    val cx = (event.getX(0) + event.getX(1)) / 2f
-                    val cy = (event.getY(0) + event.getY(1)) / 2f
-                    val dx = cx - lastX
-                    val dy = cy - lastY
-                    if (abs(dx) + abs(dy) > 1f) {
-                        RakanNativeEngine.nativeTouch(handle, 1, 0f, 0f, dx, dy, 0f)
-                        moved = true
-                    }
-                    lastX = cx
-                    lastY = cy
-                    val ax = event.getX(0) - event.getX(1)
-                    val ay = event.getY(0) - event.getY(1)
-                    val dist = sqrt(ax * ax + ay * ay)
-                    if (lastDist > 0f && abs(dist - lastDist) > 2f) {
-                        RakanNativeEngine.nativeTouch(handle, 2, 0f, 0f, 0f, 0f, (dist - lastDist) * 2f)
-                        moved = true
-                    }
-                    lastDist = dist
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                if (!moved && System.currentTimeMillis() - downTime < 300) {
-                    RakanNativeEngine.nativeTouch(
-                        handle, 3,
-                        event.x / width.coerceAtLeast(1),
-                        event.y / height.coerceAtLeast(1),
-                        0f, 0f, 0f,
-                    )
-                }
-            }
-        }
-        return true
-    }
-}
-
-private class NativeRenderer(
-    private val handle: Long,
-) : GLSurfaceView.Renderer {
-
-    private var lastNanos = 0L
-
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        RakanNativeEngine.nativeOnSurfaceCreated(handle)
-        lastNanos = 0L
-    }
-
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        RakanNativeEngine.nativeSurfaceChanged(handle, width, height)
-    }
-
-    override fun onDrawFrame(gl: GL10?) {
-        val now = System.nanoTime()
-        val dt = if (lastNanos == 0L) 1f / 60f
-        else ((now - lastNanos) / 1_000_000_000.0).toFloat().coerceIn(0.0005f, 0.1f)
-        lastNanos = now
-        RakanNativeEngine.nativeFrame(handle, dt)
-    }
-}

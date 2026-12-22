@@ -78,6 +78,35 @@ void Animator::setTimeScale(float t) {
     globalTimeScale_ = t;
 }
 
+void Animator::seek(float seconds) {
+    // scrub the current (incoming) action to an absolute clip time
+    AnimAction& a = actions_[1];
+    if (!a.active && actions_[0].active) {
+        // promote outgoing action to current
+        actions_[1] = actions_[0];
+        actions_[0] = AnimAction{};
+        fadeTotal_ = fadeTime_ = 0;
+    }
+    if (actions_[1].active && model_) {
+        const GltfAnimation& clip = model_->animations[actions_[1].clipIndex];
+        float t = seconds;
+        if (clip.duration > 0) {
+            t = fmodf(t, clip.duration);
+            if (t < 0) t += clip.duration;
+        } else {
+            t = 0;
+        }
+        actions_[1].time = t;
+        actions_[1].paused = true;
+    }
+}
+
+float Animator::time() const {
+    if (actions_[1].active) return actions_[1].time;
+    if (actions_[0].active) return actions_[0].time;
+    return 0;
+}
+
 void Animator::update(float dt) {
     if (paused_ || !model_) return;
     float step = dt * globalTimeScale_;

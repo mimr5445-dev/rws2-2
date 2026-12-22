@@ -86,12 +86,59 @@ std::string handleCommand(NativeScene* sc, const std::string& jsonText) {
         bool ok = sc->engine.playClip(actor, cmd.get("clip").asString(), fade, speed, loop);
         return ok ? R"({"ok":true})" : R"({"ok":false,"error":"clip"})";
     }
+    if (c == "actorClips") {
+        ActorInstance* a = sc->engine.actor(actor);
+        if (!a) return R"({"ok":false})";
+        std::string out = R"({"ok":true,"clips":[)";
+        auto names = a->animator.clipNames();
+        for (size_t i = 0; i < names.size(); i++) {
+            if (i) out += ",";
+            out += "\"" + names[i] + "\"";
+        }
+        out += "],\"bones\":[";
+        bool first = true;
+        for (size_t i = 0; i < a->nodes.size(); i++) {
+            if (a->nodes[i].name.empty()) continue;
+            if (!first) out += ",";
+            first = false;
+            char b[64];
+            snprintf(b, sizeof(b), "{\"node\":%zu,\"name\":\"", i);
+            out += b;
+            for (char ch : a->nodes[i].name) {
+                if (ch == '"' || ch == '\\') out += '\\';
+                out += ch;
+            }
+            out += "\"}";
+        }
+        out += "]}";
+        return out;
+    }
     if (c == "stopClip") {
         bool ok = sc->engine.stopClip(actor, cmd.get("fade").asFloat(0.3f));
         return ok ? R"({"ok":true})" : R"({"ok":false})";
     }
     if (c == "setTimeScale") {
         sc->engine.setTimeScale(actor, cmd.get("t").asFloat(1.0f));
+        return R"({"ok":true})";
+    }
+    if (c == "seek") {
+        ActorInstance* a = sc->engine.actor(actor);
+        if (!a) return R"({"ok":false})";
+        a->animator.seek(cmd.get("t").asFloat(0.0f));
+        return R"({"ok":true})";
+    }
+    if (c == "clipTime") {
+        ActorInstance* a = sc->engine.actor(actor);
+        if (!a) return R"({"ok":false})";
+        char buf[128];
+        snprintf(buf, sizeof(buf), R"({"ok":true,"t":%.3f,"duration":%.3f})",
+                 a->animator.time(), a->animator.clipDuration(a->animator.currentClip()));
+        return buf;
+    }
+    if (c == "setTint") {
+        ActorInstance* a = sc->engine.actor(actor);
+        if (!a) return R"({"ok":false})";
+        a->tint = jsonVec3(cmd.get("color"), {1, 1, 1});
         return R"({"ok":true})";
     }
     if (c == "enableIk" || c == "moveIkTarget") {
@@ -208,7 +255,13 @@ std::string handleCommand(NativeScene* sc, const std::string& jsonText) {
     }
     if (c == "camera") {
         const std::string& act = cmd.get("action").asString();
-        if (act == "orbit") {
+        if (act == "set") {
+            // تعيين صريح لحالة الكاميرا (مدار/هدف/مسافة)
+            if (cmd.find("yaw")) sc->engine.camera.yaw = cmd.get("yaw").asFloat();
+            if (cmd.find("pitch")) sc->engine.camera.pitch = cmd.get("pitch").asFloat();
+            if (cmd.find("distance")) sc->engine.camera.distance = cmd.get("distance").asFloat();
+            if (cmd.find("target")) sc->engine.camera.target = jsonVec3(cmd.get("target"), sc->engine.camera.target);
+        } else if (act == "orbit") {
             sc->engine.camera.orbit(cmd.get("dx").asFloat(), cmd.get("dy").asFloat());
         } else if (act == "pan") {
             sc->engine.camera.pan(cmd.get("dx").asFloat(), cmd.get("dy").asFloat());
@@ -291,11 +344,23 @@ Java_com_aistudio_rakanstudio_studio3d_RakanNativeEngine_nativeSurfaceChanged(
 
 JNIEXPORT void JNICALL
 Java_com_aistudio_rakanstudio_studio3d_RakanNativeEngine_nativeFrame(
-    JNIEnv*, jclass, jlong handle, jfloat dt) {
+    JNIEnv* env, jclass, jlong handle, jfloat dt, jbyteArray jcapture) {
     NativeScene* sc = scene(handle);
     if (!sc) return;
     sc->engine.update(dt * sc->timeScaleGlobal);
-    if (sc->glReady) sc->renderer.render(sc->engine);
+    if (!sc->glReady) return;
+    sc->renderer.render(sc->engine);
+    if (jcapture) {
+        jsize cap = env->GetArrayLength(jcapture);
+        size_t need = (size_t)sc->renderer.width() * sc->renderer.height() * 4;
+        if ((size_t)cap == need && need > 0) {
+            std::vector<uint8_t> rgba(need);
+            if (sc->renderer.captureFrame(rgba.data())) {
+                env->SetByteArrayRegion(jcapture, 0, (jsize)need,
+                                        reinterpret_cast<const jbyte*>(rgba.data()));
+            }
+        }
+    }
 }
 
 JNIEXPORT jstring JNICALL

@@ -90,6 +90,7 @@ struct ActorInstance {
     bool skeletonVisible = false;
     bool jointsVisible = false;
     bool ragdollPausedAnim = false;
+    Vec3 tint{1, 1, 1};   // per-actor color multiplier (0..3)
     std::vector<IkChain> ikChains;
     std::vector<int> majorJoints;
     std::vector<std::string> majorKeys;
