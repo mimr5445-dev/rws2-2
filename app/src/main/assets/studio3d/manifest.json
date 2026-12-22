@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "pack-core-characters",
+      "title": "حزمة الشخصيات العظمية",
+      "kind": "characters",
+      "items": [
+        {
+          "id": "xbot",
+          "name": "إكس بوت (Mixamo)",
+          "file": "assets/models/characters/Xbot.glb",
+          "kind": "character",
+          "height": 1.8,
+          "joints": 67,
+          "clips": ["idle", "walk", "run", "agree", "headShake", "sad_pose", "sneak_pose"],
+          "defaultClip": "idle",
+          "credit": "Adobe Mixamo — عبر مستودع three.js (r160)",
+          "license": "مجاني للاستخدام (Mixamo)",
+          "tags": ["إنسان", "ذكاء اصطناعي حركي", "Mixamo"]
+        },
+        {
+          "id": "soldier",
+          "name": "الجندي (Mixamo)",
+          "file": "assets/models/characters/Soldier.glb",
+          "kind": "character",
+          "height": 1.8,
+          "joints": 49,
+          "clips": ["Idle", "Walk", "Run", "TPose"],
+          "defaultClip": "Idle",
+          "credit": "Adobe Mixamo — عبر مستودع three.js (r160)",
+          "license": "مجاني للاستخدام (Mixamo)",
+          "tags": ["جندي", "مشي وركض", "Mixamo"]
+        },
+        {
+          "id": "michelle",
+          "name": "ميشيل — راقصة سامبا",
+          "file": "assets/models/characters/Michelle.glb",
+          "kind": "character",
+          "height": 1.72,
+          "joints": 65,
+          "clips": ["SambaDance", "TPose"],
+          "defaultClip": "SambaDance",
+          "credit": "Adobe Mixamo — عبر مستودع three.js (r160)",
+          "license": "مجاني للاستخدام (Mixamo)",
+          "tags": ["إنسانة", "رقص", "Mixamo"]
+        },
+        {
+          "id": "robot-expressive",
+          "name": "الروبوت التفاعلي",
+          "file": "assets/models/characters/RobotExpressive.glb",
+          "kind": "character",
+          "height": 1.75,
+          "joints": 43,
+          "morphs": ["Angry", "Surprised", "Sad"],
+          "clips": ["Idle", "Walking", "Running", "Dance", "Jump", "Death", "Sitting", "Standing", "Punch", "Wave", "Yes", "No", "ThumbsUp", "WalkJump"],
+          "defaultClip": "Idle",
+          "credit": "Tomás Laulhé (CC0) — تعديل Don McCurdy — مستودع three.js",
+          "license": "CC0",
+          "tags": ["روبوت", "14 حركة", "تعابير وجه"]
+        },
+        {
+          "id": "fox",
+          "name": "الثعلب (Quaternius)",
+          "file": "assets/models/characters/Fox.glb",
+          "kind": "character",
+          "height": 0.55,
+          "joints": 24,
+          "clips": ["Survey", "Walk", "Run"],
+          "defaultClip": "Walk",
+          "credit": "Quaternius — نموذج Khronos glTF-Sample-Assets",
+          "license": "CC0",
+          "tags": ["حيوان", "ذيل ديناميكي", "CC0"]
+        },
+        {
+          "id": "cesium-man",
+          "name": "رجل سزيوم",
+          "file": "assets/models/characters/CesiumMan.glb",
+          "kind": "character",
+          "height": 1.8,
+          "joints": 19,
+          "clips": ["Walk"],
+          "defaultClip": "Walk",
+          "credit": "Cesium — نموذج Khronos glTF-Sample-Assets",
+          "license": "CC-BY-4.0 (راجع ملف الترخيص)",
+          "tags": ["إنسان", "دورة مشي"]
+        },
+        {
+          "id": "brainstem",
+          "name": "الجذع الدماغي (رقص آلي)",
+          "file": "assets/models/characters/BrainStem.glb",
+          "kind": "character",
+          "height": 1.6,
+          "joints": 18,
+          "clips": ["Dance"],
+          "defaultClip": "Dance",
+          "credit": "نموذج Khronos glTF-Sample-Assets",
+          "license": "راجع ملف الترخيص",
+          "tags": ["آلي", "رقص طويل"]
+        },
+        {
+          "id": "rigged-figure",
+          "name": "الشكل العظمي التعليمي",
+          "file": "assets/models/characters/RiggedFigure.glb",
+          "kind": "character",
+          "height": 1.8,
+          "joints": 19,
+          "clips": ["Walk"],
+          "defaultClip": "Walk",
+          "credit": "نموذج Khronos glTF-Sample-Assets",
+          "license": "راجع ملف الترخيص",
+          "tags": ["تعليمي", "عرض العظام"]
+        },
+        {
+          "id": "rigged-simple",
+          "name": "العظام البسيطة (للتعرف)",
+          "file": "assets/models/characters/RiggedSimple.glb",
+          "kind": "character",
+          "height": 1.8,
+          "joints": 2,
+          "clips": ["Flex"],
+          "defaultClip": "Flex",
+          "credit": "نموذج Khronos glTF-Sample-Assets",
+          "license": "راجع ملف الترخيص",
+          "tags": ["تعليمي", "هيكل عظمي مبسط"]
+        },
+        {
+          "id": "facecap",
+          "name": "وجه ARKit (52 شكل وجه)",
+          "file": "assets/models/characters/facecap.glb",
+          "kind": "character",
+          "height": 0.35,
+          "joints": 0,
+          "morphs": ["browInnerUp", "jawOpen", "mouthSmile_L", "mouthSmile_R", "eyeBlink_L", "eyeBlink_R", "cheekPuff"],
+          "clips": ["Key", "grp_eyeLeft", "grp_eyeRight", "grp_transform"],
+          "defaultClip": "Key",
+          "credit": "Apple ARKit face capture — عبر مستودع three.js (r160)",
+          "license": "نموذج عرض (three.js)",
+          "tags": ["وجه", "ARKit", "52 morph", "ليبسنك"]
+        }
+      ]
+    },
+    {
+      "id": "pack-places-cities",
+      "title": "حزمة الأماكن والمدن",
+      "kind": "places",
+      "items": [
+        {
+          "id": "littlest-tokyo",
+          "name": "طوكيو الصغيرة (حي مدينة)",
+          "file": "assets/models/places/LittlestTokyo.glb",
+          "kind": "place",
+          "credit": "Scopia — عبر مستودع three.js (r160)",
+          "license": "CC-BY (راجع المصدر)",
+          "tags": ["مدينة", "شارع", "مبنى", "سينمائي"]
+        },
+        {
+          "id": "virtual-city",
+          "name": "المدينة الافتراضية (مدينة كاملة)",
+          "file": "assets/models/places/VirtualCity.glb",
+          "kind": "place",
+          "credit": "نموذج Khronos glTF-Sample-Assets",
+          "license": "راجع ملف الترخيص",
+          "tags": ["مدينة", "مبانٍ", "طيران"]
+        }
+      ]
+    },
+    {
+      "id": "pack-vehicles",
+      "title": "المركبات",
+      "kind": "vehicles",
+      "items": [
+        {
+          "id": "ferrari",
+          "name": "فِراري (مركبة)",
+          "file": "assets/models/vehicles/ferrari.glb",
+          "kind": "vehicle",
+          "credit": "نموذج three.js (r160)",
+          "license": "نموذج عرض (three.js)",
+          "tags": ["سيارة", "رياضة"]
+        }
+      ]
+    },
+    {
+      "id": "pack-hdri",
+      "title": "بيئات الإضاءة (HDRI)",
+      "kind": "hdri",
+      "items": [
+        { "id": "hdri-venice", "name": "غروب البندقية", "file": "assets/hdri/venice_sunset_1k.hdr", "kind": "hdri", "credit": "polyhaven (عبر three.js)", "license": "CC0" },
+        { "id": "hdri-esplanade", "name": "الواجهة الملكية (نهار)", "file": "assets/hdri/royal_esplanade_1k.hdr", "kind": "hdri", "credit": "polyhaven (عبر three.js)", "license": "CC0" },
+        { "id": "hdri-moonless", "name": "ملعب بلا قمر (ليل)", "file": "assets/hdri/moonless_golf_1k.hdr", "kind": "hdri", "credit": "polyhaven (عبر three.js)", "license": "CC0" },
+        { "id": "hdri-sunrise", "name": "شروق بلوبيرج", "file": "assets/hdri/blouberg_sunrise_2_1k.hdr", "kind": "hdri", "credit": "polyhaven (عبر three.js)", "license": "CC0" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>استوديو ركان ثلاثي الأبعاد — Rakan Studio 3D</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- ======= الشريط العلوي ======= -->
+    <header id="topbar">
+      <div class="brand">
+        <div class="brand-mark">ر</div>
+        <div class="brand-text">
+          <strong>استوديو ركان ثلاثي الأبعاد</strong>
+          <small>Rakan Studio 3D — محرك المشاهد والأفلام</small>
+        </div>
+      </div>
+      <nav id="mode-tabs" class="tabs">
+        <button class="tab active" data-mode="library">📚 المكتبة</button>
+        <button class="tab" data-mode="lab">🦴 مختبر الحركة</button>
+        <button class="tab" data-mode="direct">🎬 غرفة الإخراج</button>
+      </nav>
+      <div class="transport">
+        <button id="btn-play" class="icon-btn" title="تشغيل/إيقاف مؤقت">▶</button>
+        <button id="btn-stop" class="icon-btn" title="إيقاف">⏹</button>
+        <span id="time-label" class="time-label">00:00.0</span>
+        <button id="btn-record" class="icon-btn rec" title="تسجيل الفيلم (WebM)">⏺ تسجيل</button>
+        <button id="btn-shot-png" class="icon-btn" title="حفظ لقطة PNG">📷</button>
+      </div>
+      <div class="top-actions">
+        <button id="btn-save-project" class="ghost">💾 حفظ المشروع</button>
+        <button id="btn-load-project" class="ghost">📂 فتح مشروع</button>
+        <input id="file-project" type="file" accept=".json" hidden />
+      </div>
+    </header>
+
+    <!-- ======= الجسم: لوحات + المنصة ======= -->
+    <div id="workspace">
+      <!-- اللوحة اليمنى: المكتبة -->
+      <aside id="panel-library" class="panel">
+        <div class="panel-head">
+          <h2>📦 مكتبة الحزم</h2>
+          <span class="badge" id="library-count">0 عنصر</span>
+        </div>
+        <div class="import-box" id="import-box">
+          <div class="import-title">➕ استيراد شخصية / مكان جديد</div>
+          <div class="import-row">
+            <button id="btn-import-files" class="primary">اختيار ملفات…</button>
+            <input id="file-import" type="file" multiple accept=".glb,.gltf,.fbx,.obj,.vrm" hidden />
+          </div>
+          <div class="import-row">
+            <input id="import-url" type="url" placeholder="أو ألصق رابط GLB/FBX (GitHub مثلاً)…" />
+            <button id="btn-import-url" class="primary">تحميل</button>
+          </div>
+          <div class="hint">اسحب وأفلت أي ملف GLB/GLTF/FBX/OBJ/VRM داخل المنصة مباشرة</div>
+        </div>
+        <div id="library-list" class="library-list"></div>
+      </aside>
+
+      <!-- المنصة ثلاثية الأبعاد -->
+      <main id="viewport-wrap">
+        <canvas id="viewport"></canvas>
+        <div id="viewport-hud">
+          <div class="hud-pill" id="hud-fps">60 FPS</div>
+          <div class="hud-pill" id="hud-selected">لا يوجد تحديد</div>
+          <div class="hud-pill hidden" id="hud-rec">⏺ REC <span id="hud-rec-time">00:00</span></div>
+        </div>
+        <div id="caption-bar" class="hidden"></div>
+        <div id="drop-overlay" class="hidden"><div>أفلت الملف هنا لاستيراده ✅</div></div>
+        <div id="loading-overlay" class="hidden">
+          <div class="loader-box">
+            <div class="spinner"></div>
+            <div id="loading-text">جارٍ التحميل…</div>
+            <div class="progress"><div id="loading-bar"></div></div>
+          </div>
+        </div>
+        <div class="viewport-tools">
+          <button id="tool-translate" class="tool active" title="تحريك (W)">✥ تحريك</button>
+          <button id="tool-rotate" class="tool" title="تدوير (E)">↻ تدوير</button>
+          <button id="tool-scale" class="tool" title="تحجيم (R)">⤢ تحجيم</button>
+          <button id="tool-orbit" class="tool" title="فصل عنصر (Esc)">✥ افصل</button>
+          <button id="tool-frame" class="tool" title="إطار على المحدد (F)">🎯 تأطير</button>
+          <button id="tool-skeleton" class="tool" title="إظهار/إخفاء العظام">🦴 العظام</button>
+          <button id="tool-grid" class="tool active" title="الشبكة">▦ الشبكة</button>
+        </div>
+      </main>
+
+      <!-- اللوحة اليسرى: الخصائص حسب الوضع -->
+      <aside id="panel-inspector" class="panel">
+        <!-- وضع المكتبة -->
+        <section id="insp-library" class="insp-section">
+          <div class="panel-head"><h2>🔍 تفاصيل العنصر</h2></div>
+          <div id="asset-detail" class="asset-detail">
+            <div class="muted">اختر عنصراً من المكتبة لعرض تفاصيله وإضافته للمشهد.</div>
+          </div>
+        </section>
+
+        <!-- وضع مختبر الحركة -->
+        <section id="insp-lab" class="insp-section hidden">
+          <div class="panel-head"><h2>🦴 مختبر الحركة والعظام</h2></div>
+
+          <div class="card">
+            <h3>👥 الشخصيات في المشهد</h3>
+            <div id="actor-list" class="chip-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>🎞️ الحركات (اللقطات المدمجة)</h3>
+            <div id="clip-list" class="clip-list"></div>
+            <div class="row">
+              <label>السرعة <input id="anim-speed" type="range" min="0.1" max="3" step="0.05" value="1" /></label>
+              <span id="anim-speed-val">1.00×</span>
+            </div>
+            <div class="row">
+              <label>الانتقال (Crossfade) <input id="anim-fade" type="range" min="0" max="2" step="0.05" value="0.35" /></label>
+              <span id="anim-fade-val">0.35s</span>
+            </div>
+            <div class="row">
+              <button id="btn-anim-pause" class="ghost">⏸ إيقاف مؤقت</button>
+              <button id="btn-anim-reset" class="ghost">⏮ إعادة</button>
+              <button id="btn-pose-reset" class="ghost">🧍 استعادة الوضعية</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>🦴 الشجرة العظمية</h3>
+            <div class="row">
+              <button id="btn-bones-show" class="ghost">إظهار الهيكل</button>
+              <button id="btn-bones-joints" class="ghost">نقاط المفاصل</button>
+              <button id="btn-bones-pick" class="ghost">تحديد عظمة بالنقر</button>
+            </div>
+            <div id="bone-tree" class="bone-tree"></div>
+            <div id="bone-detail" class="muted small"></div>
+          </div>
+
+          <div class="card">
+            <h3>🧲 العظام الذكية (IK)</h3>
+            <div class="row">
+              <select id="ik-chain-select"></select>
+              <button id="btn-ik-enable" class="primary">تفعيل IK</button>
+            </div>
+            <div class="row">
+              <label>مرونة الحل <input id="ik-strength" type="range" min="0" max="1" step="0.01" value="1" /></label>
+              <span id="ik-strength-val">1.00</span>
+            </div>
+            <div class="hint">اسحب الكرة الذهبية لتحريك اليد/القدم — الذراع أو الساق تتبع تلقائياً (IK تحليلي بعظامتين).</div>
+          </div>
+
+          <div class="card">
+            <h3>🌊 الفيزياء الديناميكية (عظام مرنة)</h3>
+            <div class="row">
+              <button id="btn-spring-add" class="primary">➕ سلسلة مرنة من العظمة المحددة</button>
+              <button id="btn-spring-clear" class="ghost">مسح</button>
+            </div>
+            <div class="row">
+              <label>الجاذبية <input id="phys-gravity" type="range" min="-30" max="10" step="0.5" value="-9.8" /></label>
+              <span id="phys-gravity-val">-9.8</span>
+            </div>
+            <div class="row">
+              <label>الرياح <input id="phys-wind" type="range" min="0" max="20" step="0.5" value="0" /></label>
+              <span id="phys-wind-val">0</span>
+            </div>
+            <div class="row">
+              <label>الصلابة <input id="phys-stiff" type="range" min="0" max="1" step="0.01" value="0.35" /></label>
+              <span id="phys-stiff-val">0.35</span>
+            </div>
+            <div class="row">
+              <label>التخميد <input id="phys-damp" type="range" min="0" max="1" step="0.01" value="0.12" /></label>
+              <span id="phys-damp-val">0.12</span>
+            </div>
+            <div class="row">
+              <button id="btn-ragdoll" class="danger">🧍‍♂️ تفعيل الدمى المتراخية (Ragdoll)</button>
+            </div>
+            <div id="spring-list" class="chip-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>😀 التعابير (Morphs)</h3>
+            <div id="morph-list" class="morph-list"><div class="muted small">لا يحتوي النموذج المحدد على شكل وجه.</div></div>
+          </div>
+
+          <div class="card">
+            <h3>🎭 الحركة الجذرية</h3>
+            <div class="row">
+              <label class="check"><input id="root-motion" type="checkbox" /> تطبيق حركة الجذر على الشخصية</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- وضع غرفة الإخراج -->
+        <section id="insp-direct" class="insp-section hidden">
+          <div class="panel-head"><h2>🎬 غرفة الإخراج</h2></div>
+
+          <div class="card">
+            <h3>🎞️ اللقطات</h3>
+            <div id="shot-list" class="shot-list"></div>
+            <div class="row">
+              <button id="btn-shot-add" class="primary">➕ لقطة جديدة</button>
+              <button id="btn-shot-dup" class="ghost">⧉ تكرار</button>
+              <button id="btn-shot-del" class="danger">🗑 حذف</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>🎥 مفاتيح الكاميرا</h3>
+            <div class="row">
+              <button id="btn-cam-add" class="primary">➕ مفتاح من الكاميرا الحالية</button>
+              <button id="btn-cam-del" class="danger">حذف المفتاح</button>
+            </div>
+            <div id="cam-keys" class="cam-keys"></div>
+            <div class="row">
+              <label>الانتقال <select id="cam-ease">
+                <option value="smooth">سلس (Ease)</option>
+                <option value="linear">خطي</option>
+                <option value="cut">قطع مباشر</option>
+              </select></label>
+              <label>العدسة (FOV) <input id="cam-fov" type="range" min="12" max="90" step="1" value="45" /></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>🎭 أوامر التمثيل (Cues)</h3>
+            <div class="row">
+              <select id="cue-actor"></select>
+              <select id="cue-clip"></select>
+            </div>
+            <div class="row">
+              <label>عند (ث) <input id="cue-time" type="number" min="0" step="0.1" value="0" style="width:70px" /></label>
+              <label>الانتقال <input id="cue-fade" type="number" min="0" step="0.05" value="0.3" style="width:60px" /></label>
+              <button id="btn-cue-add" class="primary">➕ إضافة</button>
+            </div>
+            <div id="cue-list" class="cue-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>📝 تعليق/ترجمة</h3>
+            <textarea id="shot-caption" rows="2" placeholder="نص يظهر أسفل الشاشة أثناء اللقطة…"></textarea>
+          </div>
+
+          <div class="card">
+            <h3>💡 الإضاءة والمزاج</h3>
+            <div class="row">
+              <select id="light-preset">
+                <option value="studio">استوديو (مفتاح رئيسي + حافات)</option>
+                <option value="day">نهار مشمس</option>
+                <option value="sunset">غروب سينمائي</option>
+                <option value="night">ليل قمري</option>
+                <option value="noir">نوار (تباين عالٍ)</option>
+              </select>
+            </div>
+            <div class="row">
+              <label>الضباب <input id="fog-amount" type="range" min="0" max="1" step="0.01" value="0" /></label>
+              <span id="fog-amount-val">0.00</span>
+            </div>
+            <div class="row">
+              <label>العرض (Exposure) <input id="exposure" type="range" min="0.3" max="2.5" step="0.05" value="1" /></label>
+              <span id="exposure-val">1.00</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>🎬 تشغيل الفيلم</h3>
+            <div class="row">
+              <button id="btn-film-play" class="primary">▶ تشغيل الفيلم</button>
+              <button id="btn-film-stop" class="ghost">⏹ إيقاف</button>
+            </div>
+            <div class="row">
+              <label class="check"><input id="film-loop" type="checkbox" /> تكرار</label>
+              <label class="check"><input id="film-free-cam" type="checkbox" /> كاميرا حرة أثناء التشغيل</label>
+            </div>
+            <div class="hint">التسجيل ⏺ يلتقط المنصة مباشرة (WebM) — اضغط تسجيل ثم شغّل الفيلم.</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- ======= شريط الزمن (غرفة الإخراج) ======= -->
+    <footer id="timeline-bar" class="hidden">
+      <div class="timeline-ruler" id="timeline-ruler"></div>
+      <div class="timeline-track" id="timeline-track"></div>
+    </footer>
+
+    <!-- ======= شريط الحالة ======= -->
+    <footer id="statusbar">
+      <span id="status-tip">💡 انقر على أي شخصية لتحديدها · W تحريك · E تدوير · R تحجيم · F تأطير · مسافة = تشغيل</span>
+      <span id="status-info"></span>
+    </footer>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
