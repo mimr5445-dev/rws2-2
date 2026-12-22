@@ -60,6 +60,9 @@ public:
     float timeScale() const { return globalTimeScale_; }
     void setPaused(bool p) { paused_ = p; }
     bool paused() const { return paused_; }
+    // scrub to an absolute time inside the current clip (does not play)
+    void seek(float seconds);
+    float time() const;
     std::vector<std::string> clipNames() const;
 
     float clipDuration(const std::string& name) const;

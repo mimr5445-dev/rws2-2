@@ -44,6 +44,11 @@ public:
     // upload GL model data; returns model slot index
     int uploadModel(const GltfModel& model);
     void render(const Engine& engine);
+    // read back the current framebuffer (RGBA8, top-down rows).
+    // rgbaOut must hold width()*height()*4 bytes. Call on the GL thread after render().
+    bool captureFrame(uint8_t* rgbaOut);
+    int width() const { return width_; }
+    int height() const { return height_; }
     void shutdown();
     ~Renderer() { shutdown(); }
 

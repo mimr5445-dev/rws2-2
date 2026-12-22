@@ -36,7 +36,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aistudio.rakanstudio.R
 import com.aistudio.rakanstudio.audio.AmbientAudioPlayer
 import com.aistudio.rakanstudio.audio.MultiClipAudioPlayer
-import com.aistudio.rakanstudio.gl.GlStageView
+import com.aistudio.rakanstudio.studio3d.NativeStageController
+import com.aistudio.rakanstudio.studio3d.NativeStageView
+import com.aistudio.rakanstudio.studio3d.NativeVideoExportDialog
+import com.aistudio.rakanstudio.studio3d.RakanNativeEngine
+import com.aistudio.rakanstudio.studio3d.ScenarioPresenter
 import com.aistudio.rakanstudio.ui.components.*
 import com.aistudio.rakanstudio.ui.theme.*
 import com.aistudio.rakanstudio.ui.viewmodel.StudioDrawerTab
@@ -92,29 +96,33 @@ fun MotionStudioScreen(
             .fillMaxSize()
             .background(ObsidianNight),
     ) {
-        // 1. Full-Bleed Real OpenGL ES 3D Viewport
-        GlStageView(
-            scenario = state.scenario,
-            frame = frame,
-            catalogRepo = viewModel.catalogRepo,
-            selectedCastId = state.selectedCastId,
-            showGrid = state.showGrid,
-            showVfxOverlay = state.showVfxOverlay,
-            showFireOverlay = state.showFireOverlay,
-            showRigOverlay = state.showRigOverlay,
-            sunElevation = state.sunElevation,
-            sunAzimuth = state.sunAzimuth,
-            stageRig = (frame.activeShot ?: shots.find { it.id == state.focusedShotId } ?: shots.firstOrNull())?.lighting?.stageRig,
-            touchTool = state.touchTool,
-            orbitYaw = state.orbitYaw,
-            orbitPitch = state.orbitPitch,
-            orbitDist = state.orbitDist,
-            panX = state.panX / 25f,
-            panZ = state.panY / 25f,
-            onSelectCast = { viewModel.selectCast(it) },
-            onStageTap = { wx, wz -> viewModel.handleStageTap(wx, wz) },
-            onOrbitChange = { dYaw, dPitch, z -> viewModel.adjustOrbit(dYaw, dPitch, z) },
+        // 1. Full-Bleed native C++ engine viewport (rakan3d) — المحرك الأصلي الوحيد
+        val stageController = remember {
+            NativeStageController(if (RakanNativeEngine.available) RakanNativeEngine.nativeCreate() else 0L)
+        }
+        val presenter = remember(stageController) {
+            ScenarioPresenter(stageController) { path ->
+                runCatching { context.assets.open(path).use { it.readBytes() } }.getOrNull()
+            }
+        }
+        DisposableEffect(stageController) {
+            onDispose {
+                runCatching { RakanNativeEngine.nativeDestroy(stageController.handle) }
+            }
+        }
+        LaunchedEffect(state.orbitYaw, state.orbitPitch, state.orbitDist, state.panX, state.panY) {
+            presenter.setCamera(
+                state.orbitYaw, state.orbitPitch, state.orbitDist,
+                state.panX / 25f, state.panY / 25f,
+            )
+        }
+        LaunchedEffect(state.selectedCastId) {
+            presenter.select(state.selectedCastId)
+        }
+        NativeStageView(
+            controller = stageController,
             modifier = Modifier.fillMaxSize(),
+            onFrame = { presenter.sync(state.scenario, frame) },
         )
 
         // 2. Floating Top Bar Capsule + Camera Pills Row (Screenshots 4, 6, 10)
@@ -731,9 +739,11 @@ fun MotionStudioScreen(
         }
 
         if (showVideoExport) {
-            VideoExportDialog(
-                viewModel = viewModel,
-                state = state,
+            NativeVideoExportDialog(
+                controller = stageController,
+                durationSec = state.scenario.duration,
+                fps = state.fps,
+                onSeek = { t -> viewModel.seek(t) },
                 onDismiss = { showVideoExport = false },
             )
         }

@@ -119,7 +119,7 @@ object SceneEvaluator {
                     val facing = if (dx * dx + dz * dz > 0.01f) {
                         (atan2(dx, dz) * 180f / PI.toFloat())
                     } else prev.facing
-                    val turnDelta = DominoMotionEngine.angleDeltaDeg(facing, prev.facing)
+                    val turnDelta = TimelineMath.angleDeltaDeg(facing, prev.facing)
                     val moving = rawP < 1f
                     val nextAnim = if (moving) (ev.speed ?: "walk") else prev.anim
                     val blendInDur = (ev.blendIn ?: 0.28f).coerceAtLeast(0.05f)
@@ -168,7 +168,7 @@ object SceneEvaluator {
                     val facing = if (dx * dx + dz * dz > 0.01f) {
                         (atan2(dx, dz) * 180f / PI.toFloat())
                     } else prev.facing
-                    val turnDelta = DominoMotionEngine.angleDeltaDeg(facing, prev.facing)
+                    val turnDelta = TimelineMath.angleDeltaDeg(facing, prev.facing)
                     val moving = rawP < 1f
                     val eps = 0.02f
                     val pNext = applyEasing((rawP + eps).coerceIn(0f, 1f), ev.easing)
@@ -205,7 +205,7 @@ object SceneEvaluator {
                         val envelope = minOf(rawBlendIn, rawBlendOut)
                         val blend = (applyEasing(envelope, ev.easing) * weight).coerceIn(0f, 1f)
                         val prevAnimName = if (prev.anim != nextAnim) prev.anim else prev.prevAnim
-                        val turnDelta = DominoMotionEngine.angleDeltaDeg(lookFacing, prev.facing)
+                        val turnDelta = TimelineMath.angleDeltaDeg(lookFacing, prev.facing)
                         actorState[actorId] = prev.copy(
                             anim = nextAnim,
                             emotion = ev.emotion ?: prev.emotion,
@@ -252,7 +252,7 @@ object SceneEvaluator {
                     ?.takeIf { hypot(it.x - act.x, it.z - act.z) < 9f }
             }
             if (target != null) {
-                val delta = DominoMotionEngine.computeLookDeltaYaw(
+                val delta = TimelineMath.computeLookDeltaYaw(
                     fromX = act.x,
                     fromZ = act.z,
                     facingDeg = act.facing,

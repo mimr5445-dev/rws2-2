@@ -561,7 +561,7 @@ fun HubScreen(
                         }
                     }
 
-                    // Real 3D Studio (Three.js / WebGL): rigged characters, smart bones, physics, films
+                    // Real 3D Studio (native C++ engine): rigged characters, smart bones, physics, films
                     item {
                         Surface(
                             modifier = Modifier
@@ -615,7 +615,7 @@ fun HubScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             StatusPillBadge(
-                                                text = "3D حقيقي · WebGL",
+                                                text = "محرك C++ أصلي",
                                                 tint = AmberPrimary,
                                                 containerColor = AmberDim,
                                             )
@@ -633,7 +633,7 @@ fun HubScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "شخصيات عظمية مجانية · IK وعظام مرنة · أماكن ومدن · إخراج أفلام وتسجيل",
+                                            text = "شخصيات عظمية · IK وفيزياء على المحرك الأصلي · أماكن ومدن · لقطات وفيديو MP4",
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = IbmPlexArabic, letterSpacing = 0.sp),
                                             color = PaperSoft,
                                             maxLines = 1,
