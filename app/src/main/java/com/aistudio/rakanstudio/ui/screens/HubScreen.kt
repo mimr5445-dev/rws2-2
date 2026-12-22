@@ -105,6 +105,40 @@ private fun hubCoverFor(envId: String, studioId: String): Int = when {
 }
 
 @Composable
+private fun FilmStudioCard(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().testTag("hub_open_film_studio_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = SurfaceElevated,
+    ) {
+        Column {
+            Image(
+                painter = painterResource(R.drawable.hub_film_studio),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(190.dp),
+            )
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "استوديو الأفلام",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = PaperText,
+                )
+                Text(
+                    text = "اختر مكانا وممثلين، حرّكهم وصوّر فيلمك. وفيه مختبر لحركات الشخصيات وعظامها وفيزيائها.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PaperSoft,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun HubScreen(
     catalogRepo: MotionCatalogRepository,
     localRepo: LocalRepository,
@@ -114,6 +148,7 @@ fun HubScreen(
     onOpenReleases: () -> Unit,
     onOpenBedroomFilm: () -> Unit = {},
     onOpenLastSoldier: () -> Unit = {},
+    onOpenFilmStudio: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     updateAvailable: Boolean = false,
     updateVersionLabel: String? = null,
@@ -371,6 +406,9 @@ fun HubScreen(
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    // 3D film studio: characters, places, motion and cameras
+                    item { FilmStudioCard(onClick = onOpenFilmStudio) }
+
                     // Hero Banner Card
                     item {
                         HeroBannerCard(
