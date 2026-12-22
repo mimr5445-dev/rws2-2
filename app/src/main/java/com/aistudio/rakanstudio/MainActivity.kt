@@ -24,6 +24,7 @@ import com.aistudio.rakanstudio.ui.screens.LastSoldierScreen
 import com.aistudio.rakanstudio.ui.screens.MotionStudioScreen
 import com.aistudio.rakanstudio.ui.screens.ReleasesScreen
 import com.aistudio.rakanstudio.ui.screens.SettingsScreen
+import com.aistudio.rakanstudio.ui.screens.Studio3dScreen
 import com.aistudio.rakanstudio.ui.theme.RakanStudioTheme
 import com.aistudio.rakanstudio.ui.viewmodel.ConstitutionTab
 import com.aistudio.rakanstudio.ui.viewmodel.ConstitutionViewModel
@@ -55,6 +56,9 @@ object BedroomFilmRoute
 
 @Serializable
 object LastSoldierRoute
+
+@Serializable
+object Studio3dRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +97,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenReleases = { navController.navigate(ReleasesRoute) },
                                 onOpenBedroomFilm = { navController.navigate(BedroomFilmRoute) },
                                 onOpenLastSoldier = { navController.navigate(LastSoldierRoute) },
+                                onOpenStudio3d = { navController.navigate(Studio3dRoute) },
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
                                 updateAvailable = updateState.hasPendingUpdate,
                                 updateVersionLabel = updateState.available?.versionName,
@@ -171,6 +176,12 @@ class MainActivity : ComponentActivity() {
 
                         composable<LastSoldierRoute> {
                             LastSoldierScreen(
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable<Studio3dRoute> {
+                            Studio3dScreen(
                                 onBack = { navController.popBackStack() },
                             )
                         }
