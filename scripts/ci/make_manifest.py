@@ -71,6 +71,11 @@ def main() -> int:
     parser.add_argument("--notes-file", default="release-notes.json")
     parser.add_argument("--prev-manifest", default="")
     parser.add_argument("--min-sdk", default="26", type=int)
+    parser.add_argument("--patch-url", default="")
+    parser.add_argument("--patch-size", default=0, type=int)
+    parser.add_argument("--patch-sha256", default="")
+    parser.add_argument("--patch-from-version-code", default=0, type=int)
+    parser.add_argument("--patch-from-sha256", default="")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -91,6 +96,13 @@ def main() -> int:
         "minSdk": args.min_sdk,
         "title": title or f"إصدار {args.version_name}",
         "notes": notes,
+        # Delta update: enough for the app to rebuild this exact APK from the
+        # build that is currently installed.
+        "patchUrl": args.patch_url,
+        "patchSize": args.patch_size if args.patch_url else 0,
+        "patchSha256": args.patch_sha256,
+        "patchFromVersionCode": args.patch_from_version_code if args.patch_url else 0,
+        "patchFromSha256": args.patch_from_sha256,
     }
 
     history: list[dict] = []
@@ -123,7 +135,12 @@ def main() -> int:
         "history": [release, *deduped][:MAX_HISTORY],
     }
     Path(args.out).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"out": args.out, "versions": len(manifest["history"]), "notes": len(notes)}))
+    print(json.dumps({
+        "out": args.out,
+        "versions": len(manifest["history"]),
+        "notes": len(notes),
+        "patch": args.patch_size if args.patch_url else 0,
+    }))
     return 0
 
 

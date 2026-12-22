@@ -72,6 +72,7 @@ jobs:
             .github/workflows/branch-build.yml
             scripts/ci/version.py
             scripts/ci/make_manifest.py
+            scripts/ci/make_patch.py
             release-notes.json
             AGENTS.md
             GEMINI.md
@@ -80,6 +81,7 @@ jobs:
             app/src/main/java/com/aistudio/rakanstudio/update/UpdateRepository.kt
             app/src/main/java/com/aistudio/rakanstudio/update/ApkUpdateManager.kt
             app/src/main/java/com/aistudio/rakanstudio/update/AppSigningInfo.kt
+            app/src/main/java/com/aistudio/rakanstudio/update/PatchApplier.kt
             app/src/main/java/com/aistudio/rakanstudio/ui/screens/SettingsScreen.kt
             app/src/main/java/com/aistudio/rakanstudio/ui/viewmodel/UpdateViewModel.kt
             app/src/main/res/xml/file_paths.xml
@@ -356,6 +358,30 @@ jobs:
             [ -f prev/update.json ] && PREV_MANIFEST="prev/update.json"
           fi
 
+          # ---- delta update: patch from the previous release APK ----------
+          PATCH_ARGS=()
+          if [ -n "$PREV_TAG" ]; then
+            gh release download "$PREV_TAG" --pattern "RakanStudio-*.apk" --dir prev --clobber || true
+            OLD_APK=$(ls prev/RakanStudio-*.apk 2>/dev/null | head -1 || true)
+            OLD_CODE=""
+            if [ -f prev/update.json ]; then
+              OLD_CODE=$(jq -r '.latest.versionCode // empty' prev/update.json)
+            fi
+            if [ -n "$OLD_APK" ] && [ -n "$OLD_CODE" ]; then
+              PATCH_NAME="patch-${PREV_TAG}-to-${TAG}.bin"
+              python3 scripts/ci/make_patch.py make --old "$OLD_APK" --new "$APK" --out "dist/$PATCH_NAME"
+              PATCH_SIZE=$(stat -c%s "dist/$PATCH_NAME")
+              PATCH_SHA=$(sha256sum "dist/$PATCH_NAME" | cut -d' ' -f1)
+              OLD_SHA=$(sha256sum "$OLD_APK" | cut -d' ' -f1)
+              PATCH_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${PATCH_NAME}"
+              PATCH_ARGS=(--patch-url "$PATCH_URL" --patch-size "$PATCH_SIZE" --patch-sha256 "$PATCH_SHA" \
+                          --patch-from-version-code "$OLD_CODE" --patch-from-sha256 "$OLD_SHA")
+              echo "delta patch: $PATCH_NAME ($PATCH_SIZE bytes) from versionCode $OLD_CODE"
+            else
+              echo "delta patch: skipped (no previous APK / versionCode)"
+            fi
+          fi
+
           python3 scripts/ci/make_manifest.py \
             --version-name "$V" \
             --version-code "${{ steps.version.outputs.version_code }}" \
@@ -365,6 +391,7 @@ jobs:
             --sha256 "$SHA" \
             --prev-tag "$PREV_TAG" \
             --prev-manifest "$PREV_MANIFEST" \
+            "${PATCH_ARGS[@]}" \
             --out dist/update.json
           cp dist/update.json update.json
           cat dist/update.json
@@ -416,7 +443,9 @@ jobs:
             echo ""
             echo "</details>"
           } > release-body.md
-          gh release create "$TAG" dist/RakanStudio-v*.apk dist/update.json \
+          shopt -s nullglob
+          ASSETS=(dist/RakanStudio-v*.apk dist/update.json dist/patch-*.bin)
+          gh release create "$TAG" "${ASSETS[@]}" \
             --title "Rakan Studio v${V}" \
             --notes-file release-body.md \
             --latest

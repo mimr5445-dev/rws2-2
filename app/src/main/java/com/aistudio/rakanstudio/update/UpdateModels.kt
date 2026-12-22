@@ -30,8 +30,21 @@ data class UpdateRelease(
     val minSdk: Int = 26,
     val title: String = "",
     val notes: List<String> = emptyList(),
+    // Delta update ("download only the difference"): the patch rebuilds this
+    // exact APK from the APK already installed on the phone.
+    val patchUrl: String = "",
+    val patchSize: Long = 0L,
+    val patchSha256: String = "",
+    val patchFromVersionCode: Int = 0,
+    val patchFromSha256: String = "",
 ) {
     val sizeLabel: String get() = formatBytes(sizeBytes)
+
+    val patchSizeLabel: String get() = formatBytes(patchSize)
+
+    /** True when this release ships a delta that applies to [installedVersionCode]. */
+    fun hasPatchFor(installedVersionCode: Int): Boolean =
+        patchUrl.isNotBlank() && patchSize > 0L && patchFromVersionCode == installedVersionCode
 
     val releasePageUrl: String
         get() = when {
