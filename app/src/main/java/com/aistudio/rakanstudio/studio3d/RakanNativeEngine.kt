@@ -24,8 +24,8 @@ object RakanNativeEngine {
 
     external fun nativeSurfaceChanged(handle: Long, width: Int, height: Int)
 
-    /** تحديث منطق + إطار رسم. dt بالثواني. */
-    external fun nativeFrame(handle: Long, dt: Float)
+    /** تحديث منطق + إطار رسم. dt بالثواني. capture = مصفوفة RGBA اختيارية لتلقي الإطار. */
+    external fun nativeFrame(handle: Long, dt: Float, capture: ByteArray?)
 
     /** ناقل الأوامر: JSON داخل → JSON خارج. */
     external fun nativeCall(handle: Long, json: String): String
