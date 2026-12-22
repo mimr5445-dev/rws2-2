@@ -1,4 +1,5 @@
 // The film engine: shows a scene at any time t, plays sound, exports video.
+import { startPlace } from './device.js';
 import * as THREE from 'three';
 import { Stage, defaultLight, QUALITY } from './stage.js';
 import { Actor } from './actor.js';
@@ -9,7 +10,7 @@ import * as db from './db.js';
 
 export const ASPECTS = { '16:9': 16 / 9, '2.39:1': 2.39, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3 };
 export const SOUNDS = { score: 'موسيقى درامية', drums: 'طبول', crowd: 'همهمة ناس', night: 'ليل وحشرات', rain: 'مطر', wind: 'ريح' };
-export const newScene = (name, place = 'city') => ({ id: db.uid(), name, dur: 10, place, light: defaultLight(), actors: [], props: [], lamps: [], shots: [], titles: [], sounds: [] });
+export const newScene = (name, place = startPlace()) => ({ id: db.uid(), name, dur: 10, place, light: defaultLight(), actors: [], props: [], lamps: [], shots: [], titles: [], sounds: [] });
 export const newProject = (name) => ({ v: 1, id: db.uid(), name, aspect: '16:9', fps: 30, scenes: [newScene('المشهد 1')], updated: Date.now() });
 
 let phys = null; const physics = () => (phys ||= import('./physics.js'));

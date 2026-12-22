@@ -25,6 +25,8 @@ import com.aistudio.rakanstudio.ui.screens.LastSoldierScreen
 import com.aistudio.rakanstudio.ui.screens.MotionStudioScreen
 import com.aistudio.rakanstudio.ui.screens.ReleasesScreen
 import com.aistudio.rakanstudio.ui.screens.SettingsScreen
+import com.aistudio.rakanstudio.ui.screens.Studio3dNativeScreen
+import com.aistudio.rakanstudio.ui.screens.Studio3dScreen
 import com.aistudio.rakanstudio.ui.theme.RakanStudioTheme
 import com.aistudio.rakanstudio.ui.viewmodel.ConstitutionTab
 import com.aistudio.rakanstudio.ui.viewmodel.ConstitutionViewModel
@@ -59,6 +61,12 @@ object LastSoldierRoute
 
 @Serializable
 object FilmStudioRoute
+
+@Serializable
+object Studio3dRoute
+
+@Serializable
+object Studio3dWebRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +106,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenBedroomFilm = { navController.navigate(BedroomFilmRoute) },
                                 onOpenLastSoldier = { navController.navigate(LastSoldierRoute) },
                                 onOpenFilmStudio = { navController.navigate(FilmStudioRoute) },
+                                onOpenStudio3d = { navController.navigate(Studio3dRoute) },
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
                                 updateAvailable = updateState.hasPendingUpdate,
                                 updateVersionLabel = updateState.available?.versionName,
@@ -180,6 +189,19 @@ class MainActivity : ComponentActivity() {
 
                         composable<LastSoldierRoute> {
                             LastSoldierScreen(
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable<Studio3dRoute> {
+                            Studio3dNativeScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenWeb = { navController.navigate(Studio3dWebRoute) },
+                            )
+                        }
+
+                        composable<Studio3dWebRoute> {
+                            Studio3dScreen(
                                 onBack = { navController.popBackStack() },
                             )
                         }
