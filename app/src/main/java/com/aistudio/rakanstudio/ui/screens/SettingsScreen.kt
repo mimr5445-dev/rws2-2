@@ -208,7 +208,14 @@ fun SettingsScreen(
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("سيتم تنزيل الإصدار ${release.versionName} (${release.sizeLabel}) ثم فتح مثبّت النظام لإكمال التثبيت.")
+                        Text(
+                            if (release.hasPatchFor(state.currentVersionCode)) {
+                                "سيتم تنزيل التحديث الجزئي ${release.patchSizeLabel} فقط (بدل ${release.sizeLabel}) " +
+                                    "ثم يُعاد بناء الحزمة الكاملة على جهازك وتُفتح نافذة مثبّت النظام."
+                            } else {
+                                "سيتم تنزيل الإصدار ${release.versionName} (${release.sizeLabel}) ثم فتح مثبّت النظام لإكمال التثبيت."
+                            }
+                        )
                         Text(
                             "لن يتوقف التنزيل عند خروجك من الشاشة، والتثبيت يتم بواسطة مثبّت النظام المستقل — لا داخل التطبيق.",
                             style = MaterialTheme.typography.bodySmall,
@@ -316,6 +323,13 @@ private fun DiagnosticsCard(state: UpdateUiState, onRecheck: () -> Unit) {
                 valueColor = if (serverLatest != null && serverLatest.versionCode > state.currentVersionCode) UpdateGreen else PaperText,
             )
             InfoRow("الإصدار المثبّت", "${state.currentVersionName} (${state.currentVersionCode})")
+            if (state.lastDownloadedBytes > 0L) {
+                InfoRow(
+                    "آخر تنزيل",
+                    (if (state.usedPatch) "جزئي · " else "كامل · ") + formatBytes(state.lastDownloadedBytes),
+                    valueColor = if (state.usedPatch) UpdateGreen else PaperText,
+                )
+            }
 
             if (expanded) {
                 state.lastSource?.let { source ->
@@ -501,12 +515,40 @@ private fun UpdatesCard(
                                     ),
                                     color = PaperText,
                                 )
-                                StatusPillBadge(
-                                    text = release.sizeLabel,
-                                    tint = CyanBright,
-                                    containerColor = CyanSurface,
-                                    borderColor = BorderCyan,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (state.deltaAvailable) {
+                                        StatusPillBadge(
+                                            text = "جزئي",
+                                            tint = UpdateGreen,
+                                            containerColor = UpdateGreenDim,
+                                            borderColor = UpdateGreenBorder,
+                                        )
+                                    }
+                                    StatusPillBadge(
+                                        text = if (state.deltaAvailable) release.patchSizeLabel else release.sizeLabel,
+                                        tint = CyanBright,
+                                        containerColor = CyanSurface,
+                                        borderColor = BorderCyan,
+                                    )
+                                }
+                            }
+                            if (release.hasPatchFor(state.currentVersionCode)) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = UpdateGreenDim.copy(alpha = 0.6f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "تحديث جزئي: يُنزَّل ${release.patchSizeLabel} فقط " +
+                                            "بدل ${release.sizeLabel} — يُعاد بناء الحزمة الكاملة على جهازك من النسخة المثبّتة.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PaperSoft,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
                             }
                             if (release.notes.isNotEmpty()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -544,7 +586,7 @@ private fun UpdatesCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "جارٍ التحميل ${(state.progressFraction * 100).toInt()}% · " +
+                            text = "${state.phase.ifBlank { "جارٍ التحميل" }} ${(state.progressFraction * 100).toInt()}% · " +
                                 "${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes)}",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = OutfitLatin),
                             color = UpdateGreen,
@@ -637,7 +679,11 @@ private fun UpdatesCard(
                             Icon(Icons.Outlined.Download, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (release != null) "تحميل ${release.sizeLabel}" else "تحميل",
+                                text = when {
+                                    release == null -> "تحميل"
+                                    release.hasPatchFor(state.currentVersionCode) -> "تحميل ${release.patchSizeLabel}"
+                                    else -> "تحميل ${release.sizeLabel}"
+                                },
                                 fontWeight = FontWeight.Bold,
                             )
                         }

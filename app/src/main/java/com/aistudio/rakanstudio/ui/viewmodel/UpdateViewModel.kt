@@ -47,7 +47,14 @@ data class UpdateUiState(
     val installedSigningSha256: String? = null,
     val diagnostics: List<String> = emptyList(),
     val lastSource: String? = null,
+    val usedPatch: Boolean = false,
+    val phase: String = "",
+    val lastDownloadedBytes: Long = 0L,
 ) {
+    /** Delta available for the currently installed version (smaller download). */
+    val deltaAvailable: Boolean
+        get() = available?.hasPatchFor(currentVersionCode) == true
+
     val progressFraction: Float
         get() = when {
             totalBytes > 0L -> (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -161,43 +168,53 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 status = UpdateStatus.Downloading,
                 downloadedBytes = 0L,
-                totalBytes = release.sizeBytes,
+                totalBytes = if (release.hasPatchFor(BuildConfig.VERSION_CODE)) release.patchSize else release.sizeBytes,
                 speedBytesPerSecond = 0L,
                 error = null,
+                usedPatch = release.hasPatchFor(BuildConfig.VERSION_CODE),
+                phase = if (release.hasPatchFor(BuildConfig.VERSION_CODE)) "جارٍ تنزيل التحديث الجزئي" else "جارٍ تنزيل الحزمة الكاملة",
             )
         }
 
         downloadJob = viewModelScope.launch {
             runCatching {
                 installer.cleanup(keep = null)
-                installer.download(release) { downloaded, total, speed ->
-                    _state.update { current ->
-                        current.copy(
-                            downloadedBytes = downloaded,
-                            totalBytes = if (total > 0) total else current.totalBytes,
-                            speedBytesPerSecond = speed,
-                        )
-                    }
-                }
-            }.onSuccess { file ->
-                prefs.edit().putString(KEY_PENDING_APK, file.absolutePath).apply()
+                installer.prepareUpdate(
+                    release = release,
+                    onPhase = { phase -> _state.update { it.copy(phase = phase) } },
+                    onProgress = { downloaded, total, speed ->
+                        _state.update { current ->
+                            current.copy(
+                                downloadedBytes = downloaded,
+                                totalBytes = if (total > 0) total else current.totalBytes,
+                                speedBytesPerSecond = speed,
+                            )
+                        }
+                    },
+                )
+            }.onSuccess { prepared ->
+                prefs.edit().putString(KEY_PENDING_APK, prepared.file.absolutePath).apply()
                 _state.update {
                     it.copy(
                         status = UpdateStatus.ReadyToInstall,
-                        pendingApkPath = file.absolutePath,
-                        downloadedBytes = if (it.totalBytes > 0) it.totalBytes else file.length(),
+                        pendingApkPath = prepared.file.absolutePath,
+                        downloadedBytes = prepared.file.length(),
+                        totalBytes = prepared.file.length(),
                         speedBytesPerSecond = 0L,
+                        usedPatch = prepared.usedPatch,
+                        lastDownloadedBytes = prepared.downloadedBytes,
+                        phase = if (prepared.usedPatch) "تم تطبيق التحديث الجزئي" else "تم تنزيل الحزمة الكاملة",
                     )
                 }
-                launchInstaller(file)
+                launchInstaller(prepared.file)
             }.onFailure { throwable ->
-                // A user-initiated cancel is not an error: keep the "available" state.
                 if (throwable !is CancellationException) {
                     _state.update {
                         it.copy(
                             status = UpdateStatus.Failed,
                             error = throwable.message ?: "فشل تنزيل حزمة التحديث",
                             speedBytesPerSecond = 0L,
+                            phase = "",
                         )
                     }
                 }

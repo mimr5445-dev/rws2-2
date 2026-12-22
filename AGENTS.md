@@ -113,6 +113,15 @@ gh issue view <number> --comments
 - **نماذج JSON:** `update/UpdateModels.kt` — يجب أن تبقى متوافقة مع `update.json` الذي يولّده
   `scripts/ci/make_manifest.py`.
 
+### التحديث الجزئي (Delta) — لا تُلغِه
+
+- `scripts/ci/make_patch.py` يبني فرقاً بين APK الإصدار السابق وAPK الجديد، ويُنشر مع كل إصدار
+  باسم `patch-v<prev>-to-v<new>.bin`، ويُوثَّق في `update.json`
+  (`patchUrl`, `patchSize`, `patchSha256`, `patchFromVersionCode`, `patchFromSha256`).
+- `update/PatchApplier.kt` يعيد بناء الحزمة الكاملة على الجهاز من APK المثبّت + الفرق،
+  ثم يتحقق من SHA-256 قبل التثبيت. أي فشل → تنزيل الحزمة الكاملة تلقائياً.
+- **لا تستخدم `PackageInstaller` ولا تثبيتاً صامتاً** — التثبيت يبقى عبر مثبّت النظام.
+
 ### عنوان البيان (ثابت لا يتغير)
 
 ```
