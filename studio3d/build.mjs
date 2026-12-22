@@ -1,6 +1,6 @@
 // Bundles the studio into the Android assets folder. Run: npm run build
 import { build } from 'esbuild'; import { copyFileSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
-const out = '../app/src/main/assets/studio3d/';
+const out = '../app/src/main/assets/film3d/';
 for (const f of readdirSync(out)) if (/^(app|chunk|physics)[-.\w]*\.js$/.test(f)) rmSync(out + f);
 const have = new Set(readdirSync('node_modules/lucide-static/icons').map((f) => f.replace('.svg', ''))), used = new Set();
 for (const f of readdirSync('src/ui')) if (f.endsWith('.js') && f !== 'icons.gen.js') for (const m of readFileSync('src/ui/' + f, 'utf8').matchAll(/'([a-z][a-z0-9-]+)'/g)) if (have.has(m[1])) used.add(m[1]);

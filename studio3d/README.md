@@ -1,7 +1,7 @@
 # استوديو الأفلام (studio3d)
 
 مصدر الاستوديو ثلاثي الأبعاد داخل تطبيق Rakan Studio. الناتج المبني موجود في
-`app/src/main/assets/studio3d/` وتفتحه الشاشة `FilmStudioScreen.kt`.
+`app/src/main/assets/film3d/` وتفتحه الشاشة `FilmStudioScreen.kt`.
 
 ```
 npm install

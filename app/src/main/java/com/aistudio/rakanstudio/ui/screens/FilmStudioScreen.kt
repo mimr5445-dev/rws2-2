@@ -60,11 +60,11 @@ private val StudioBackground = Color(0xFF101114)
 
 /** A private https origin, answered from the APK. Nothing is requested from the network. */
 private const val HOST = "appassets.androidplatform.net"
-private const val START = "https://$HOST/assets/studio3d/index.html"
+private const val START = "https://$HOST/assets/film3d/index.html"
 
 /**
  * The 3D film studio: rigged characters, places, motion capture, cameras and MP4 export.
- * The studio itself is the web bundle in assets/studio3d (source in /studio3d).
+ * The studio itself is the web bundle in assets/film3d (source in /studio3d).
  */
 @Composable
 fun FilmStudioScreen(onBack: () -> Unit) {
