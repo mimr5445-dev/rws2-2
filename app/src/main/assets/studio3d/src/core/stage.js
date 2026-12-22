@@ -64,12 +64,12 @@ export class Stage {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false, // استقرار أعلى على الموبايل (MSAA يسبب انهيارات GPU)
       alpha: false,
-      preserveDrawingBuffer: true, // needed for PNG capture & recording
+      preserveDrawingBuffer: false, // استقرار أعلى؛ التقط الصور بعد الرسم مباشرة
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -99,7 +99,7 @@ export class Stage {
     this.key = new THREE.DirectionalLight(0xfff2dd, 2.1);
     this.key.position.set(5, 8, 6);
     this.key.castShadow = true;
-    this.key.shadow.mapSize.set(2048, 2048);
+    this.key.shadow.mapSize.set(1024, 1024);
     this.key.shadow.camera.near = 0.5;
     this.key.shadow.camera.far = 80;
     const s = 14;

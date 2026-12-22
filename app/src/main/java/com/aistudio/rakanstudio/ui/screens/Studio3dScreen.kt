@@ -16,11 +16,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,8 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +66,9 @@ fun Studio3dScreen(
 ) {
     val context = LocalContext.current
     val fileChooserCallback = remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    // عند موت مُصيِّر WebView (GPU/ذاكرة) نعيد إنشاءه بدلاً من إخراج المستخدم من التطبيق
+    val webEngineGeneration = remember { mutableIntStateOf(0) }
+    val webCrashed = remember { mutableStateOf(false) }
     val fileChooserLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -111,25 +122,68 @@ fun Studio3dScreen(
                 .padding(padding)
                 .background(Color(0xFF0A0C10)),
         ) {
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("studio3d_webview"),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        setBackgroundColor(0xFF0A0C10.toInt())
-                        setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+            if (webCrashed.value) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "توقّف محرّك العرض ثلاثي الأبعاد مؤقتاً",
+                        color = Color(0xFFF0B429),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "لا تقلق — بياناتك محفوظة. أعد المحاولة للمتابعة.",
+                        color = Color(0xFFB8C7D9),
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = {
+                            webCrashed.value = false
+                            webEngineGeneration.intValue++
+                        },
+                    ) {
+                        Text("إعادة التشغيل")
+                    }
+                }
+            } else {
+                key(webEngineGeneration.intValue) {
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("studio3d_webview"),
+                    factory = { ctx ->
+                        runCatching {
+                            WebView(ctx).apply {
+                                setBackgroundColor(0xFF0A0C10.toInt())
+                                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
 
-                        val assetLoader = WebViewAssetLoader.Builder()
-                            .addPathHandler("assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
-                            .build()
+                                val assetLoader = WebViewAssetLoader.Builder()
+                                    .addPathHandler("assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                                    .build()
 
-                        webViewClient = object : WebViewClientCompat() {
-                            override fun shouldInterceptRequest(
-                                view: WebView,
-                                url: String,
-                            ) = assetLoader.shouldInterceptRequest(Uri.parse(url))
-                        }
+                                webViewClient = object : WebViewClientCompat() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView,
+                                        url: String,
+                                    ) = assetLoader.shouldInterceptRequest(Uri.parse(url))
+
+                                    @androidx.annotation.RequiresApi(26)
+                                    override fun onRenderProcessGone(
+                                        view: WebView,
+                                        detail: android.webkit.WebViewClient.RenderProcessGoneDetail,
+                                    ): Boolean {
+                                        // موت مُصيِّر WebView: لا ندع النظام يقتل التطبيق
+                                        (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                        view.destroy()
+                                        webCrashed.value = true
+                                        return true
+                                    }
+                                }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onShowFileChooser(
@@ -172,8 +226,15 @@ fun Studio3dScreen(
 
                         loadUrl("https://appassets.androidplatform.net/assets/studio3d/index.html")
                     }
-                },
-            )
+                        }.getOrElse {
+                            // فشل إنشاء WebView على هذا الجهاز — نعرض شاشة احتياطية
+                            webCrashed.value = true
+                            android.view.View(ctx)
+                        }
+                    },
+                )
+                }
+            }
         }
     }
 }

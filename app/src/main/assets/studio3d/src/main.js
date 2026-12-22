@@ -308,6 +308,8 @@ class StudioApp {
   }
 
   capturePNG() {
+    // preserveDrawingBuffer معطّل للاستقرار — نرسم إطاراً ثم نلتقط فوراً
+    this.stage.render();
     this.canvas.toBlob((blob) => {
       if (blob) {
         downloadBlob(blob, `rakan-frame-${Date.now()}.png`);
