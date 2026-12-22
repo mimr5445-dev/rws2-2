@@ -75,7 +75,6 @@ private:
 
     // skeleton dynamic buffers (one big VBO reused per actor)
     GLuint skelVao = 0, skelVbo = 0;
-    size_t skelCapacity = 0;
 
     std::vector<GLModel> models_;
     std::unordered_map<const void*, int> modelByPtr_;  // GltfModel* → slot
