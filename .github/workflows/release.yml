@@ -467,6 +467,10 @@ jobs:
             echo "- apk: \`${{ steps.artifacts.outputs.apk_path }}\` (${{ steps.artifacts.outputs.apk_size }} bytes)"
             echo "- apk sha256: \`${{ steps.artifacts.outputs.apk_sha256 }}\`"
             echo "- release: ${{ steps.publish.outputs.release_url }}"
+            if [ -f dist/update.json ]; then
+              echo "- manifest latest: $(jq -c '.latest | {versionCode, versionName, sizeBytes, patchSize, patchFromVersionCode, hasPatch: (.patchUrl != "")}' dist/update.json)"
+              echo "- manifest history size: $(jq -r '.history | length' dist/update.json)"
+            fi
             echo ""
             if [ -f build.log ]; then
               echo "<details><summary>build log tail</summary>"
