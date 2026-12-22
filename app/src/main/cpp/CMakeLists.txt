@@ -30,6 +30,7 @@ target_include_directories(rakan3d PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/render
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/draco/src
+    ${CMAKE_BINARY_DIR}   # draco يولّد draco/draco_features.h هنا
 )
 
 target_compile_definitions(rakan3d PRIVATE RAKAN_HAS_DRACO)
