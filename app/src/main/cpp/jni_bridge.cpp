@@ -51,15 +51,6 @@ std::string jstr2std(JNIEnv* env, jstring s) {
     return out;
 }
 
-std::string jsonEscape(const std::string& s) {
-    std::string o;
-    for (char c : s) {
-        if (c == '"' || c == '\\') { o += '\\'; o += c; }
-        else o += c;
-    }
-    return o;
-}
-
 Vec3 jsonVec3(const JsonValue& v, Vec3 def = {0, 0, 0}) {
     if (v.isArray() && v.arr.size() >= 3) {
         return {v.arr[0].asFloat(), v.arr[1].asFloat(), v.arr[2].asFloat()};

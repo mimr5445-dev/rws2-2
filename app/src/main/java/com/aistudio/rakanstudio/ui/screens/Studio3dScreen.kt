@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
@@ -172,10 +173,9 @@ fun Studio3dScreen(
                                         url: String,
                                     ) = assetLoader.shouldInterceptRequest(Uri.parse(url))
 
-                                    @androidx.annotation.RequiresApi(26)
                                     override fun onRenderProcessGone(
                                         view: WebView,
-                                        detail: android.webkit.WebViewClient.RenderProcessGoneDetail,
+                                        detail: android.webkit.RenderProcessGoneDetail,
                                     ): Boolean {
                                         // موت مُصيِّر WebView: لا ندع النظام يقتل التطبيق
                                         (view.parent as? android.view.ViewGroup)?.removeView(view)
