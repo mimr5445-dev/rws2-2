@@ -114,6 +114,7 @@ fun HubScreen(
     onOpenReleases: () -> Unit,
     onOpenBedroomFilm: () -> Unit = {},
     onOpenLastSoldier: () -> Unit = {},
+    onOpenStudio3d: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     updateAvailable: Boolean = false,
     updateVersionLabel: String? = null,
@@ -553,6 +554,96 @@ fun HubScreen(
                                         imageVector = Icons.Filled.PlayArrow,
                                         contentDescription = "فتح فيلم آخر جندي",
                                         tint = CyanBright,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Real 3D Studio (Three.js / WebGL): rigged characters, smart bones, physics, films
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable(onClick = onOpenStudio3d)
+                                .testTag("hub_open_studio3d_card"),
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceElevated,
+                            border = BorderStroke(1.2.dp, AmberBorder),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFF141822),
+                                                Color(0xFF2D2216),
+                                                Color(0xFF1B191C),
+                                            ),
+                                        ),
+                                    )
+                                    .padding(16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AmberDim),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ViewInAr,
+                                            contentDescription = "استوديو ثلاثي الأبعاد",
+                                            tint = AmberPrimary,
+                                            modifier = Modifier.size(30.dp),
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            StatusPillBadge(
+                                                text = "3D حقيقي · WebGL",
+                                                tint = AmberPrimary,
+                                                containerColor = AmberDim,
+                                            )
+                                            StatusPillBadge(
+                                                text = "عظام ذكية · فيزياء",
+                                                tint = CyanBright,
+                                                containerColor = CyanSurface,
+                                            )
+                                        }
+                                        Text(
+                                            text = "استوديو ركان ثلاثي الأبعاد",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PaperText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "شخصيات عظمية مجانية · IK وعظام مرنة · أماكن ومدن · إخراج أفلام وتسجيل",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = IbmPlexArabic, letterSpacing = 0.sp),
+                                            color = PaperSoft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "فتح الاستوديو ثلاثي الأبعاد",
+                                        tint = AmberPrimary,
                                         modifier = Modifier.size(28.dp),
                                     )
                                 }

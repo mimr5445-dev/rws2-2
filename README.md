@@ -32,6 +32,29 @@ Native **Kotlin + Jetpack Compose** rewrite of `mimr5445-dev/rws2` (**Rakan Moti
   - Per-chapter notes saved locally with **Room**.
   - Full-text search and Copy/Share export briefs.
 
+## Real 3D Studio — استوديو ركان ثلاثي الأبعاد (`app/src/main/assets/studio3d/`)
+
+A full **Three.js (WebGL) production studio** embedded in the app via `WebView` + `WebViewAssetLoader`
+(works fully offline; accessible from the Hub card «استوديو ركان ثلاثي الأبعاد»).
+
+- **Bundled asset packs** (free rigged models pulled from public GitHub repositories):
+  10 rigged characters (Xbot/Soldier/Michelle Mixamo rigs, RobotExpressive, Quaternius Fox,
+  CesiumMan, BrainStem, teaching rigs, ARKit face-capture with 52 blendshapes), 2 cities/places
+  (LittlestTokyo, VirtualCity), a vehicle, and 4 HDRIs. See `studio3d/CREDITS.md` for licenses.
+- **Smart bones**: auto-detected IK chains (arms/legs) with analytic two-bone IK and draggable
+  targets, full skeleton tree, joint markers, SkeletonHelper overlays, direct bone posing.
+- **Physics**: verlet spring-bone chains (hair/tails/capes), gravity/wind/stiffness/damping,
+  ragdoll collapse with ground collision, morph-target (ARKit) facial controls.
+- **Animation lab**: every embedded clip, crossfade blending, playback speed, root motion,
+  pose snapshot/restore — a place to test movements and inspect bones/physics live.
+- **Director room**: multi-shot timeline, camera keyframes with easing, actor animation cues,
+  captions, lighting presets (studio/day/sunset/night/noir), fog & exposure — then play the
+  film and **record it to WebM** (MediaRecorder) or export PNG frames / project JSON.
+- **Import anything**: drag & drop or URL import for GLB/GLTF/FBX/OBJ/VRM (DRACO + KTX2 +
+  Meshopt decoders bundled), auto-scaled and added to the session library.
+
+Standalone development: `cd app/src/main/assets/studio3d && python3 -m http.server 8090`.
+
 ## Persistence & Storage
 
 - **Device-local only (Room + KSP)**: Because Firebase setup was declined, cloud sync and authentication are omitted. Projects, chapter notes, check states, and custom ledger entries are stored locally on the device using Room.
