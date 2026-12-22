@@ -38,6 +38,10 @@ private enum class WorkshopTab(val labelAr: String) {
     HIERARCHY("الشجرة"),
     INSPECTOR("المفتش"),
     CAPABILITIES("القدرات"),
+    LAYERS("الطبقات"),
+    MOTION("الحركة والربط"),
+    EMOTIONS("المشاعر والنظرات"),
+    RIGS("الهياكل"),
     PREFABS("القوالب"),
     IMPORTER("استيراد / ZIP"),
 }
@@ -59,17 +63,24 @@ fun EngineWorkshopScreen(
     val scope = rememberCoroutineScope()
 
     val prefabLib = remember { SmartPrefabLibrary(context.applicationContext) }
+    val rigLib = remember { AdvancedRigPresets(context.applicationContext) }
     val graphMgr = remember { SceneGraphManager(context.applicationContext) }
+    val studioStore = remember { CinemaStudioPersistence(context.applicationContext) }
     val importer = remember { OpenAssetImporter(context.applicationContext) }
     val zipExporter = remember { UniversalBundleExporter(context.applicationContext) }
     val renderer = remember { UniversalEngineRenderer() }
 
     var sceneDoc by remember { mutableStateOf(graphMgr.loadOrSeedScene(prefabLib)) }
+    var studioDoc by remember { mutableStateOf(studioStore.loadOrSeed(sceneDoc.entities)) }
     var prefabs by remember { mutableStateOf(prefabLib.loadAllPrefabs()) }
+    var rigPresets by remember { mutableStateOf(rigLib.loadAllPresets()) }
     var importedProfiles by remember { mutableStateOf(importer.loadSavedProfiles()) }
     var selectedId by remember { mutableStateOf(sceneDoc.entities.firstOrNull { it.render.archetype == EntityArchetype.HUMANOID_RIG }?.id ?: sceneDoc.entities.firstOrNull()?.id) }
 
     var activeTab by remember { mutableStateOf(WorkshopTab.HIERARCHY) }
+    var showStudioDeck by remember { mutableStateOf(false) }
+    var dialoguePlaying by remember { mutableStateOf(false) }
+    var dialogueTimeSec by remember { mutableFloatStateOf(0f) }
     var showXray by remember { mutableStateOf(true) }
     var showBounds by remember { mutableStateOf(false) }
     var exportingZip by remember { mutableStateOf(false) }
@@ -83,7 +94,15 @@ fun EngineWorkshopScreen(
     val evaluated = remember(sceneDoc) { graphMgr.evaluateWorldNodes(sceneDoc) }
     val selectedNode = remember(sceneDoc, selectedId) { sceneDoc.entities.find { it.id == selectedId } }
 
-    LaunchedEffect(evaluated, selectedId, showXray, showBounds, yaw, pitch, dist) {
+    LaunchedEffect(dialoguePlaying) {
+        if (!dialoguePlaying) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(41L)
+            dialogueTimeSec += 0.041f
+        }
+    }
+
+    LaunchedEffect(evaluated, selectedId, showXray, showBounds, yaw, pitch, dist, studioDoc, dialoguePlaying, dialogueTimeSec) {
         renderer.evaluatedNodes = evaluated
         renderer.selectedEntityId = selectedId
         renderer.showXrayOverlay = showXray
@@ -91,11 +110,24 @@ fun EngineWorkshopScreen(
         renderer.orbitYawDeg = yaw
         renderer.orbitPitchDeg = pitch
         renderer.orbitDistCm = dist
+        renderer.motionDna = studioDoc.motionDna
+        renderer.dialogueLines = studioDoc.dialogueLines
+        renderer.dialoguePlaying = dialoguePlaying
+        renderer.dialogueTimeSec = dialogueTimeSec
+        renderer.cameraConfig = studioDoc.cameraConfig
+        renderer.lodSettings = studioDoc.lodSettings
     }
 
     fun commitScene(next: OpenSceneDocument) {
         sceneDoc = next
         graphMgr.saveScene(next)
+        renderer.poseCache.clear()
+    }
+
+    fun commitStudio(next: CinemaStudioDocument) {
+        studioDoc = next
+        studioStore.save(next)
+        renderer.poseCache.clear()
     }
 
     fun updateEntity(updated: EntityNode) {
@@ -149,6 +181,9 @@ fun EngineWorkshopScreen(
                     sceneJson = graphMgr.exportSceneJson(sceneDoc),
                     prefabsJson = prefabLib.exportLibraryJson(),
                     assetProfilesJson = importer.exportProfilesJson(),
+                    rigPresetsJson = rigLib.exportAllPresetsJson(),
+                    motionGraphJson = MotionGraphAndMatching.exportMotionGraphJson(),
+                    cinemaStudioJson = studioStore.exportJson(studioDoc),
                 )
                 lastExport = res
                 statusMessage = "تم حفظ الحزمة بنجاح (${res.entryCount} ملفاً) في التنزيلات"
@@ -241,6 +276,15 @@ fun EngineWorkshopScreen(
                     modifier = Modifier.testTag("engine_bounds_toggle"),
                 )
                 HudSquareIconButton(
+                    icon = Icons.Outlined.Tune,
+                    contentDescription = "لوحة تحكم الاستوديو السينمائي",
+                    tint = if (showStudioDeck) PaperText else AccentPurple,
+                    containerColor = if (showStudioDeck) AccentPurple else AccentPurpleBg,
+                    borderColor = AccentPurple.copy(alpha = 0.7f),
+                    onClick = { showStudioDeck = !showStudioDeck },
+                    modifier = Modifier.testTag("engine_studio_deck_toggle"),
+                )
+                HudSquareIconButton(
                     icon = Icons.Filled.MovieFilter,
                     contentDescription = "فتح فيلم آخر جندي",
                     tint = AmberPrimary,
@@ -250,6 +294,28 @@ fun EngineWorkshopScreen(
                     modifier = Modifier.testTag("engine_open_film_button"),
                 )
             }
+        }
+
+        // Unified Cinema Studio Control Deck (floating above bottom tabs when toggled on)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showStudioDeck,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 74.dp),
+        ) {
+            CinemaStudioDeck(
+                studioDoc = studioDoc,
+                sceneDoc = sceneDoc,
+                evaluated = evaluated,
+                renderer = renderer,
+                dialoguePlaying = dialoguePlaying,
+                dialogueTimeSec = dialogueTimeSec,
+                onToggleDialoguePlay = { dialoguePlaying = !dialoguePlaying },
+                onUpdateStudioDoc = ::commitStudio,
+                onUpdateSceneDoc = ::commitScene,
+                onCloseDeck = { showStudioDeck = false },
+            )
         }
 
         // Bottom 5-Pillar Engine Dock
@@ -336,6 +402,41 @@ fun EngineWorkshopScreen(
                                 val mode = CapabilityRegistry.ruleFor(cap).defaultBehavior
                                 updateEntity(n.copy(behavior = n.behavior.copy(mode = mode)))
                             }
+                        },
+                    )
+                    WorkshopTab.LAYERS -> AnimationLayersTabPanel(
+                        node = selectedNode,
+                        onUpdate = ::updateEntity,
+                    )
+                    WorkshopTab.MOTION -> MotionAndRetargetTabPanel(
+                        node = selectedNode,
+                        allEntities = sceneDoc.entities,
+                        onUpdate = ::updateEntity,
+                    )
+                    WorkshopTab.EMOTIONS -> EmotionsAndGazeTabPanel(
+                        node = selectedNode,
+                        allEntities = sceneDoc.entities,
+                        onUpdate = ::updateEntity,
+                    )
+                    WorkshopTab.RIGS -> RigPresetsTabPanel(
+                        node = selectedNode,
+                        presets = rigPresets,
+                        rigLibrary = rigLib,
+                        onApplyPreset = { preset ->
+                            selectedNode?.let { n ->
+                                updateEntity(rigLib.applyPresetToEntity(n, preset))
+                                statusMessage = "تم تطبيق قالب ${preset.nameAr}"
+                            }
+                        },
+                        onUpdateNode = ::updateEntity,
+                        onSaveCustomPreset = { tpl ->
+                            rigLib.saveCustomPreset(tpl)
+                            rigPresets = rigLib.loadAllPresets()
+                            statusMessage = "تم حفظ القالب العظمي «${tpl.nameAr}»"
+                        },
+                        onDeleteCustomPreset = { id ->
+                            rigLib.deleteCustomPreset(id)
+                            rigPresets = rigLib.loadAllPresets()
                         },
                     )
                     WorkshopTab.PREFABS -> SmartPrefabsTabPanel(

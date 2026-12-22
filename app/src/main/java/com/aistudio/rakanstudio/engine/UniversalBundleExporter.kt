@@ -43,6 +43,9 @@ class UniversalBundleExporter(private val context: Context) {
         prefabsJson: String,
         assetProfilesJson: String,
         timeline: LastSoldierTimeline = LastSoldierTimeline(),
+        rigPresetsJson: String? = null,
+        motionGraphJson: String? = null,
+        cinemaStudioJson: String? = null,
     ): ZipExportResult = withContext(Dispatchers.IO) {
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "THE_LAST_SOLDIER_PRODUCTION_BUNDLE_$ts.zip"
@@ -77,10 +80,16 @@ class UniversalBundleExporter(private val context: Context) {
             // 1) Complete Three.js + Universal Engine source project
             addAssetFolder("the_last_soldier_threejs", "threejs_project")
 
-            // 2) Active Universal Engine data (Scene Graph, Smart Prefabs, Asset Rig Profiles)
+            // 2) Active Universal Engine data (Scene Graph, Smart Prefabs, Asset Rig Profiles, Rig Presets, Motion Graph & Cinema Studio State)
             addText("universal_engine/scene_graph.json", sceneJson)
             addText("universal_engine/smart_prefabs.json", prefabsJson)
             addText("universal_engine/asset_rig_profiles.json", assetProfilesJson)
+            val resolvedRigJson = rigPresetsJson ?: AdvancedRigPresets(context).exportAllPresetsJson()
+            val resolvedMotionJson = motionGraphJson ?: MotionGraphAndMatching.exportMotionGraphJson()
+            val resolvedCinemaJson = cinemaStudioJson ?: CinemaStudioPersistence(context).exportExistingOrDefaultJson()
+            addText("universal_engine/rig_presets.json", resolvedRigJson)
+            addText("universal_engine/motion_graph.json", resolvedMotionJson)
+            addText("universal_engine/cinema_studio_state.json", resolvedCinemaJson)
 
             // 3) THE LAST SOLDIER film manifests & audio sync data
             addText("production/shot_manifest.json", timeline.buildShotManifestJson())

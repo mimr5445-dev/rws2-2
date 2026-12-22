@@ -143,11 +143,72 @@ data class PhysicsComponent(
     val damping: Float = 0.86f,
 )
 
+enum class RigCategory(val labelAr: String) {
+    HUMANOID("بشري"),
+    QUADRUPED("حيوان رباعي"),
+    ROBOT("روبوت / آلي"),
+    CREATURE("مخلوق متعدد الأطراف"),
+    CUSTOM("هيكل مخصّص"),
+}
+
+enum class ChainSolverType(val labelAr: String) {
+    FK("أمامي FK"),
+    IK_TWO_BONE("عكسي IK"),
+    SPRING("زنبركي Spring"),
+}
+
+enum class AnimationLayerType(
+    val labelAr: String,
+    val descriptionAr: String,
+    val defaultWeight: Float,
+    val defaultMode: LayerBlendMode,
+) {
+    BODY("الجسم والجذع", "توازن الحوض والعمود الفقري وميلان الجسم العام.", 1.0f, LayerBlendMode.OVERRIDE),
+    LOCOMOTION("المشي والتنقل", "دورة الخطوات وسرعة الأرجل وانتقالات الحركة.", 1.0f, LayerBlendMode.OVERRIDE),
+    HANDS("اليدان والأدوات", "الذراعان والأصابع وحمل الأدوات أو التصويب.", 0.85f, LayerBlendMode.ADDITIVE),
+    HEAD("الرأس والعنق", "إمالة وإيماءات الرأس واتجاه الانتباه.", 0.90f, LayerBlendMode.ADDITIVE),
+    EYES("العينان والرمش", "تتبع الهدف والرمش الطبيعي والحركات الدقيقة.", 1.0f, LayerBlendMode.OVERRIDE),
+    FACE("ملامح الوجه", "الحواجب والفم والفك واتساع العينين التعبيري.", 0.95f, LayerBlendMode.ADDITIVE),
+    SECONDARY_CLOTH("الملابس والثانوية", "نوابض العباءة والشعر والذيل والأطراف المرنة.", 0.80f, LayerBlendMode.ADDITIVE),
+}
+
+enum class LayerBlendMode(val labelAr: String) {
+    OVERRIDE("إبدال جزئي"),
+    ADDITIVE("إضافي فوقي"),
+}
+
+enum class MotionGraphStateId(val labelAr: String, val baseEnergy: Float) {
+    IDLE("سكون حي", 0.08f),
+    OBSERVE("استطلاع وحذر", 0.22f),
+    WALK("مشي متزن", 0.45f),
+    RUN("ركض سريع", 0.88f),
+    SNEAK("تسلل منخفض", 0.30f),
+    JUMP("قفز وارتداد", 0.95f),
+    COMBAT_AIM("تصويب وقتال", 0.65f),
+    INTERACT("تفاعل ومدّ يد", 0.40f),
+    RECOVER("تعافٍ وتوازن", 0.20f),
+}
+
+enum class EmotionType(val labelAr: String, val accentRgb: Int) {
+    FEAR("خوف", 0xA855F7),
+    SADNESS("حزن", 0x38BDF8),
+    ANGER("غضب", 0xFF5C67),
+    SURPRISE("دهشة", 0xFBBF24),
+    CALM("هدوء", 0x10B981),
+    RESOLVE("عزيمة", 0xF59E0B),
+}
+
 data class RigBoneData(
     val name: String,
     val parentIndex: Int,
     val role: SemanticBoneRole,
     val confidence: Float,
+    val lengthCm: Float = 1.5f,
+    val localOffset: Vec3Data = Vec3Data(),
+    val minAngleDeg: Float = -60f,
+    val maxAngleDeg: Float = 60f,
+    val solverType: ChainSolverType = ChainSolverType.FK,
+    val isCustomAdded: Boolean = false,
 )
 
 data class RigComponent(
@@ -157,6 +218,75 @@ data class RigComponent(
     val detectedScaleFactor: Float = 1f,
     val upAxisSource: String = "Y-UP",
     val targetHeightCm: Float = 10f,
+    val rigCategory: RigCategory = RigCategory.HUMANOID,
+    val presetId: String? = null,
+    val limbRatioScale: Float = 1f,
+    val retargetSourceId: String? = null,
+)
+
+data class AnimationLayerState(
+    val type: AnimationLayerType,
+    val enabled: Boolean = true,
+    val weight: Float = type.defaultWeight,
+    val blendMode: LayerBlendMode = type.defaultMode,
+)
+
+data class AnimationLayersComponent(
+    val layers: List<AnimationLayerState> = AnimationLayerType.entries.map { AnimationLayerState(it) },
+) {
+    fun layerFor(type: AnimationLayerType): AnimationLayerState =
+        layers.find { it.type == type } ?: AnimationLayerState(type)
+
+    fun withUpdated(type: AnimationLayerType, transform: (AnimationLayerState) -> AnimationLayerState): AnimationLayersComponent {
+        val existing = AnimationLayerType.entries.map { layerFor(it) }
+        return AnimationLayersComponent(existing.map { if (it.type == type) transform(it) else it })
+    }
+}
+
+data class MotionGraphComponent(
+    val activeState: MotionGraphStateId = MotionGraphStateId.IDLE,
+    val motionMatchingEnabled: Boolean = true,
+    val targetSpeed01: Float = 0f,
+    val desiredHeadingDeg: Float = 0f,
+    val intensity01: Float = 0.7f,
+    val autoTransition: Boolean = true,
+)
+
+data class EmotionProfileComponent(
+    val weights: Map<EmotionType, Float> = mapOf(
+        EmotionType.CALM to 0.55f,
+        EmotionType.RESOLVE to 0.25f,
+    ),
+    val bodyPostureInfluence: Float = 0.85f,
+    val facialExpressionInfluence: Float = 1.0f,
+    val blendSpeed: Float = 3.0f,
+    val activeComboLabel: String? = null,
+) {
+    fun weightOf(type: EmotionType): Float = (weights[type] ?: 0f).coerceIn(0f, 1f)
+}
+
+data class EyeTrackingComponent(
+    val enabled: Boolean = true,
+    val targetEntityId: String? = null,
+    val trackCamera: Boolean = true,
+    val autoBlink: Boolean = true,
+    val microSaccades: Boolean = true,
+    val focusDistanceCm: Float = 40f,
+    val headFollowRatio: Float = 0.38f,
+    val maxEyeYawDeg: Float = 32f,
+    val maxEyePitchDeg: Float = 22f,
+)
+
+data class RigPresetTemplate(
+    val id: String,
+    val nameAr: String,
+    val category: RigCategory,
+    val descriptionAr: String,
+    val targetHeightCm: Float,
+    val limbRatioScale: Float,
+    val bones: List<RigBoneData>,
+    val isBuiltIn: Boolean = true,
+    val accentHex: Long = 0xFF22D3EE,
 )
 
 data class SpringChainComponent(
@@ -200,6 +330,10 @@ data class EntityNode(
     val light: LightComponent? = null,
     val capabilities: Set<CapabilityType> = emptySet(),
     val autoCapabilities: Set<CapabilityType> = emptySet(),
+    val animationLayers: AnimationLayersComponent = AnimationLayersComponent(),
+    val motionGraph: MotionGraphComponent = MotionGraphComponent(),
+    val emotions: EmotionProfileComponent = EmotionProfileComponent(),
+    val eyeTracking: EyeTrackingComponent = EyeTrackingComponent(),
 )
 
 /** Reusable hierarchical unit (single entity or full nested city/squad/room subtree). */

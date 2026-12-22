@@ -262,9 +262,24 @@ object EngineJsonCodec {
                 put("hasSkeleton", r.hasSkeleton); put("boneCount", r.boneCount)
                 put("detectedScaleFactor", r.detectedScaleFactor)
                 put("upAxisSource", r.upAxisSource); put("targetHeightCm", r.targetHeightCm)
+                put("rigCategory", r.rigCategory.name)
+                put("presetId", r.presetId ?: JSONObject.NULL)
+                put("limbRatioScale", r.limbRatioScale)
+                put("retargetSourceId", r.retargetSourceId ?: JSONObject.NULL)
                 put("bones", JSONArray().apply {
                     r.bones.forEach { b ->
-                        put(JSONObject().put("name", b.name).put("parent", b.parentIndex).put("role", b.role.name).put("conf", b.confidence))
+                        put(
+                            JSONObject()
+                                .put("name", b.name)
+                                .put("parent", b.parentIndex)
+                                .put("role", b.role.name)
+                                .put("conf", b.confidence)
+                                .put("len", b.lengthCm)
+                                .put("minDeg", b.minAngleDeg)
+                                .put("maxDeg", b.maxAngleDeg)
+                                .put("solver", b.solverType.name)
+                                .put("custom", b.isCustomAdded),
+                        )
                     }
                 })
             })
@@ -289,6 +304,46 @@ object EngineJsonCodec {
         }
         put("capabilities", JSONArray(e.capabilities.map { it.name }))
         put("autoCapabilities", JSONArray(e.autoCapabilities.map { it.name }))
+        put("animationLayers", JSONArray().apply {
+            AnimationLayerType.entries.forEach { t ->
+                val l = e.animationLayers.layerFor(t)
+                put(
+                    JSONObject()
+                        .put("type", l.type.name)
+                        .put("enabled", l.enabled)
+                        .put("weight", l.weight)
+                        .put("blendMode", l.blendMode.name),
+                )
+            }
+        })
+        put("motionGraph", JSONObject().apply {
+            put("activeState", e.motionGraph.activeState.name)
+            put("motionMatchingEnabled", e.motionGraph.motionMatchingEnabled)
+            put("targetSpeed01", e.motionGraph.targetSpeed01)
+            put("desiredHeadingDeg", e.motionGraph.desiredHeadingDeg)
+            put("intensity01", e.motionGraph.intensity01)
+            put("autoTransition", e.motionGraph.autoTransition)
+        })
+        put("emotions", JSONObject().apply {
+            put("weights", JSONObject().apply {
+                EmotionType.entries.forEach { em -> put(em.name, e.emotions.weightOf(em)) }
+            })
+            put("bodyPostureInfluence", e.emotions.bodyPostureInfluence)
+            put("facialExpressionInfluence", e.emotions.facialExpressionInfluence)
+            put("blendSpeed", e.emotions.blendSpeed)
+            put("activeComboLabel", e.emotions.activeComboLabel ?: JSONObject.NULL)
+        })
+        put("eyeTracking", JSONObject().apply {
+            put("enabled", e.eyeTracking.enabled)
+            put("targetEntityId", e.eyeTracking.targetEntityId ?: JSONObject.NULL)
+            put("trackCamera", e.eyeTracking.trackCamera)
+            put("autoBlink", e.eyeTracking.autoBlink)
+            put("microSaccades", e.eyeTracking.microSaccades)
+            put("focusDistanceCm", e.eyeTracking.focusDistanceCm)
+            put("headFollowRatio", e.eyeTracking.headFollowRatio)
+            put("maxEyeYawDeg", e.eyeTracking.maxEyeYawDeg)
+            put("maxEyePitchDeg", e.eyeTracking.maxEyePitchDeg)
+        })
     }
 
     fun decodeEntity(j: JSONObject?): EntityNode? {
@@ -352,6 +407,11 @@ object EngineJsonCodec {
                         parentIndex = bj.optInt("parent", -1),
                         role = runCatching { SemanticBoneRole.valueOf(bj.optString("role")) }.getOrDefault(SemanticBoneRole.UNKNOWN),
                         confidence = bj.optDouble("conf", 0.5).toFloat(),
+                        lengthCm = bj.optDouble("len", 1.5).toFloat(),
+                        minAngleDeg = bj.optDouble("minDeg", -60.0).toFloat(),
+                        maxAngleDeg = bj.optDouble("maxDeg", 60.0).toFloat(),
+                        solverType = runCatching { ChainSolverType.valueOf(bj.optString("solver")) }.getOrDefault(ChainSolverType.FK),
+                        isCustomAdded = bj.optBoolean("custom", false),
                     )
                 }
                 RigComponent(
@@ -361,6 +421,10 @@ object EngineJsonCodec {
                     detectedScaleFactor = ro.optDouble("detectedScaleFactor", 1.0).toFloat(),
                     upAxisSource = ro.optString("upAxisSource", "Y-UP"),
                     targetHeightCm = ro.optDouble("targetHeightCm", 10.0).toFloat(),
+                    rigCategory = runCatching { RigCategory.valueOf(ro.optString("rigCategory")) }.getOrDefault(RigCategory.HUMANOID),
+                    presetId = if (ro.isNull("presetId")) null else ro.optString("presetId").takeIf { it.isNotBlank() },
+                    limbRatioScale = ro.optDouble("limbRatioScale", 1.0).toFloat(),
+                    retargetSourceId = if (ro.isNull("retargetSourceId")) null else ro.optString("retargetSourceId").takeIf { it.isNotBlank() },
                 )
             },
             springChain = sObj?.let {
@@ -391,6 +455,55 @@ object EngineJsonCodec {
             },
             capabilities = (0 until capsArr.length()).mapNotNull { runCatching { CapabilityType.valueOf(capsArr.optString(it)) }.getOrNull() }.toSet(),
             autoCapabilities = (0 until autoArr.length()).mapNotNull { runCatching { CapabilityType.valueOf(autoArr.optString(it)) }.getOrNull() }.toSet(),
+            animationLayers = j.optJSONArray("animationLayers")?.let { la ->
+                val parsed = (0 until la.length()).mapNotNull { i ->
+                    val lo = la.optJSONObject(i) ?: return@mapNotNull null
+                    val type = runCatching { AnimationLayerType.valueOf(lo.optString("type")) }.getOrNull() ?: return@mapNotNull null
+                    AnimationLayerState(
+                        type = type,
+                        enabled = lo.optBoolean("enabled", true),
+                        weight = lo.optDouble("weight", type.defaultWeight.toDouble()).toFloat(),
+                        blendMode = runCatching { LayerBlendMode.valueOf(lo.optString("blendMode")) }.getOrDefault(type.defaultMode),
+                    )
+                }
+                if (parsed.isEmpty()) AnimationLayersComponent() else AnimationLayersComponent(parsed)
+            } ?: AnimationLayersComponent(),
+            motionGraph = j.optJSONObject("motionGraph")?.let { mg ->
+                MotionGraphComponent(
+                    activeState = runCatching { MotionGraphStateId.valueOf(mg.optString("activeState")) }.getOrDefault(MotionGraphStateId.IDLE),
+                    motionMatchingEnabled = mg.optBoolean("motionMatchingEnabled", true),
+                    targetSpeed01 = mg.optDouble("targetSpeed01", 0.0).toFloat(),
+                    desiredHeadingDeg = mg.optDouble("desiredHeadingDeg", 0.0).toFloat(),
+                    intensity01 = mg.optDouble("intensity01", 0.7).toFloat(),
+                    autoTransition = mg.optBoolean("autoTransition", true),
+                )
+            } ?: MotionGraphComponent(),
+            emotions = j.optJSONObject("emotions")?.let { em ->
+                val wObj = em.optJSONObject("weights") ?: JSONObject()
+                val wMap = EmotionType.entries.associateWith { t ->
+                    wObj.optDouble(t.name, if (t == EmotionType.CALM) 0.55 else 0.0).toFloat().coerceIn(0f, 1f)
+                }
+                EmotionProfileComponent(
+                    weights = wMap,
+                    bodyPostureInfluence = em.optDouble("bodyPostureInfluence", 0.85).toFloat(),
+                    facialExpressionInfluence = em.optDouble("facialExpressionInfluence", 1.0).toFloat(),
+                    blendSpeed = em.optDouble("blendSpeed", 3.0).toFloat(),
+                    activeComboLabel = if (em.isNull("activeComboLabel")) null else em.optString("activeComboLabel").takeIf { it.isNotBlank() },
+                )
+            } ?: EmotionProfileComponent(),
+            eyeTracking = j.optJSONObject("eyeTracking")?.let { et ->
+                EyeTrackingComponent(
+                    enabled = et.optBoolean("enabled", true),
+                    targetEntityId = if (et.isNull("targetEntityId")) null else et.optString("targetEntityId").takeIf { it.isNotBlank() },
+                    trackCamera = et.optBoolean("trackCamera", true),
+                    autoBlink = et.optBoolean("autoBlink", true),
+                    microSaccades = et.optBoolean("microSaccades", true),
+                    focusDistanceCm = et.optDouble("focusDistanceCm", 40.0).toFloat(),
+                    headFollowRatio = et.optDouble("headFollowRatio", 0.38).toFloat(),
+                    maxEyeYawDeg = et.optDouble("maxEyeYawDeg", 32.0).toFloat(),
+                    maxEyePitchDeg = et.optDouble("maxEyePitchDeg", 22.0).toFloat(),
+                )
+            } ?: EyeTrackingComponent(),
         )
     }
 

@@ -510,7 +510,7 @@ fun ImporterAndZipTabPanel(
 }
 
 @Composable
-private fun ActionMiniChip(
+internal fun ActionMiniChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
