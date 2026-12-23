@@ -185,6 +185,34 @@ int main(int argc, char** argv) {
         ok(engine.actors().size() == 2, "two actors update together");
     }
 
+    printf("== Engine: box primitives (buildings & sets) ==\n");
+    {
+        Engine engine;
+        std::string err;
+        int box = engine.createBoxActor("building", err);
+        ok(box > 0, "box actor created");
+        ActorInstance* a = engine.actor(box);
+        ok(a != nullptr, "box actor resolves");
+        if (a) {
+            a->rootPos = {0, 2, 0};
+            a->rootYaw = 0.5f;
+            a->nodes[0].scale = {3, 4, 2};
+            a->refreshWorld();
+            a->computeBounds();
+            Bounds b = a->bounds;
+            ok(b.valid(), "box bounds valid");
+            ok(b.size().y > 7.5f && b.size().y < 8.5f, "non-uniform node scale reaches bounds");
+            ok(std::fabs(b.center().y - 2.0f) < 0.2f, "box centered at root position");
+            a->tint = {0.4f, 0.5f, 0.6f};
+            a->emissive = 1.0f;
+            ok(a->emissive == 1.0f && a->tint.x == 0.4f, "box color & emissive stored");
+            int box2 = engine.createBoxActor("tower", err);
+            ok(box2 > 0 && box2 != box, "second box gets own actor");
+            ok(engine.actor(box2)->model.get() == a->model.get(), "boxes share cached cube model");
+            ok(engine.removeActor(box) && engine.removeActor(box2), "boxes removable");
+        }
+    }
+
     printf(failures == 0 ? "\nALL C++ CORE TESTS PASSED ✅\n" : "\n%d FAILURES ❌\n", failures);
     return failures == 0 ? 0 : 1;
 }

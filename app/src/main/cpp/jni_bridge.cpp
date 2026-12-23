@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,7 @@ struct NativeScene {
     Engine engine;
     Renderer renderer;
     bool glReady = false;
+    std::map<std::string, int> boxActors;   // مفتاح المكعب → معرف الممثل
     std::vector<const void*> uploaded;  // GltfModel* already uploaded
     float timeScaleGlobal = 1.0f;
 
@@ -78,6 +80,48 @@ std::string handleCommand(NativeScene* sc, const std::string& jsonText) {
     if (c == "removeActor") {
         bool ok = sc->engine.removeActor(actor);
         return ok ? R"({"ok":true})" : R"({"ok":false,"error":"no actor"})";
+    }
+    if (c == "box") {
+        // مكعب/مبنى/ديكور: يُنشأ أو يُحدَّث بالمفتاح key — حجم غير منتظم + لون + إضاءة ذاتية
+        std::string key = cmd.get("key").asString();
+        if (key.empty()) key = cmd.get("name").asString();
+        if (key.empty()) return R"({"ok":false,"error":"key"})";
+        int id = -1;
+        auto it = sc->boxActors.find(key);
+        if (it != sc->boxActors.end() && sc->engine.actor(it->second)) {
+            id = it->second;
+        } else {
+            std::string err;
+            id = sc->engine.createBoxActor(key, err);
+            if (id < 0) return R"({"ok":false,"error":"create"})";
+            sc->boxActors[key] = id;
+        }
+        ActorInstance* a = sc->engine.actor(id);
+        if (!a) return R"({"ok":false,"error":"actor"})";
+        if (cmd.find("pos")) a->rootPos = jsonVec3(cmd.get("pos"), a->rootPos);
+        if (cmd.find("rotY")) a->rootYaw = cmd.get("rotY").asFloat(a->rootYaw);
+        if (cmd.find("color")) a->tint = jsonVec3(cmd.get("color"), a->tint);
+        a->emissive = cmd.get("emissive").asBool(false) ? 1.0f : 0.0f;
+        if (cmd.find("size")) {
+            Vec3 s = jsonVec3(cmd.get("size"), {1, 1, 1});
+            if (!a->nodes.empty()) {
+                a->nodes[0].scale = s;
+                a->animator.captureRest(a->nodes);
+            }
+        }
+        a->refreshWorld();
+        a->computeBounds();
+        char out[64];
+        snprintf(out, sizeof(out), R"({"ok":true,"actor":%d})", id);
+        return out;
+    }
+    if (c == "boxRemove") {
+        std::string key = cmd.get("key").asString();
+        auto it = sc->boxActors.find(key);
+        if (it == sc->boxActors.end()) return R"({"ok":false,"error":"no key"})";
+        sc->engine.removeActor(it->second);
+        sc->boxActors.erase(it);
+        return R"({"ok":true})";
     }
     if (c == "playClip") {
         float fade = cmd.get("fade").asFloat(0.3f);
@@ -349,6 +393,13 @@ Java_com_aistudio_rakanstudio_studio3d_RakanNativeEngine_nativeFrame(
     if (!sc) return;
     sc->engine.update(dt * sc->timeScaleGlobal);
     if (!sc->glReady) return;
+    // رفع أي نماذج حُمِّلت من خيط آخر ولم تُرفع بعد (متانة: التحميل من أي خيط آمن)
+    for (const auto& ap : sc->engine.actors()) {
+        if (ap->model && !sc->modelUploaded(ap->model.get())) {
+            sc->renderer.uploadModel(*ap->model);
+            sc->markUploaded(ap->model.get());
+        }
+    }
     sc->renderer.render(sc->engine);
     if (jcapture) {
         jsize cap = env->GetArrayLength(jcapture);

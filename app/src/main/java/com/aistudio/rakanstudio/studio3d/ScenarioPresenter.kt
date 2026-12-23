@@ -26,6 +26,42 @@ class ScenarioPresenter(
     private val clipCache = HashMap<Int, List<String>>()
     private val loadedPaths = HashSet<String>()
     private var environmentKey: String? = null
+    private var environmentActorId: Int? = null
+    private val knownBlocks = HashSet<String>()
+
+    /**
+     * مزامنة مكعبات الديكور/المباني (CustomSetBlock) — كل كتلة تصبح مكعباً في المحرك
+     * بحجم غير منتظم ولون وإضاءة ذاتية. تُستدعى من خيط العرض.
+     */
+    fun syncBlocks(blocks: List<com.aistudio.rakanstudio.data.model.CustomSetBlock>?) {
+        val list = blocks ?: return
+        val seen = HashSet<String>()
+        for (b in list) {
+            seen.add(b.id)
+            val hex = b.colorHex.trim().removePrefix("#")
+            val rgb = try {
+                val v = hex.toLong(16)
+                val r = ((v shr 16) and 0xFF) / 255f
+                val g = ((v shr 8) and 0xFF) / 255f
+                val bl = (v and 0xFF) / 255f
+                "$r,$g,$bl"
+            } catch (_: Exception) {
+                "0.2,0.25,0.33"
+            }
+            controller.call(
+                """{"cmd":"box","key":"${b.id}","name":"${b.label}",""" +
+                    """"pos":[${b.x},${b.y},${b.z}],"rotY":${b.rotY},""" +
+                    """"size":[${b.scaleX},${b.scaleY},${b.scaleZ}],"color":[$rgb],"emissive":${b.emissive}}""",
+            )
+        }
+        for (id in knownBlocks.toList()) {
+            if (id !in seen) {
+                controller.call("""{"cmd":"boxRemove","key":"$id"}""")
+                knownBlocks.remove(id)
+            }
+        }
+        knownBlocks.addAll(seen)
+    }
 
     /** مزامنة إطار واحد (تُستدعى من خيط العرض أو الرئيسي — آمنة عبر أوامر JSON). */
     fun sync(scenario: MotionScenario?, frame: EvaluatedFrame) {
@@ -101,6 +137,10 @@ class ScenarioPresenter(
             controller.call("""{"cmd":"removeActor","actor":${a.nativeId}}""")
         }
         actors.clear()
+        environmentActorId?.let { controller.call("""{"cmd":"removeActor","actor":$it}""") }
+        environmentActorId = null
+        knownBlocks.forEach { controller.call("""{"cmd":"boxRemove","key":"$it"}""") }
+        knownBlocks.clear()
         environmentKey = null
     }
 
@@ -130,9 +170,24 @@ class ScenarioPresenter(
         if (key == environmentKey) return
         environmentKey = key
         val env = NativeAssetMap.environmentFor(key)
+        // الإضاءة والخلفية — أثر مرئي فوري لكل بيئة (مع مراعاة وقت اليوم)
+        val lighting = when (scenario.timeOfDay) {
+            "night" -> 3
+            "sunset", "dawn" -> 2
+            "day", "noon" -> 1
+            else -> env.lighting
+        }
+        controller.call("""{"cmd":"lighting","preset":$lighting}""")
+        if (env.background != null) {
+            controller.call("""{"cmd":"background","color":${env.background}}""")
+        }
+        // إزالة نموذج البيئة السابق (مدينة/طوكيو) عند التبديل
+        environmentActorId?.let { controller.call("""{"cmd":"removeActor","actor":$it}""") }
+        environmentActorId = null
         val path = env.modelId?.let { NativeAssetMap.glbByModelId[it] }
         if (path != null) {
-            ensureActor(path, key)
+            val id = ensureActor(path, key)
+            if (id >= 0) environmentActorId = id
         }
     }
 }

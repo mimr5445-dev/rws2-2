@@ -372,6 +372,111 @@ fun Studio3dNativeScreen(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
             LazyColumn(Modifier.padding(bottom = 24.dp)) {
+                // ---- البيئات: إضاءة + خلفية تُغيّران مشهد المحرك فوراً ----
+                item {
+                    Text(
+                        "البيئات",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFF8FA3B8),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        data class EnvPreset(val label: String, val lighting: Int, val bg: String)
+                        listOf(
+                            EnvPreset("استوديو", 0, "[0.05,0.065,0.09]"),
+                            EnvPreset("نهار", 1, "[0.42,0.58,0.74]"),
+                            EnvPreset("غروب", 2, "[0.55,0.32,0.18]"),
+                            EnvPreset("ليل", 3, "[0.015,0.02,0.045]"),
+                            EnvPreset("نوار", 4, "[0.01,0.01,0.012]"),
+                            EnvPreset("شاطئ", 1, "[0.32,0.62,0.72]"),
+                            EnvPreset("غابة", 1, "[0.16,0.32,0.2]"),
+                            EnvPreset("صحراء", 2, "[0.72,0.6,0.38]"),
+                            EnvPreset("مدينة", 3, "[0.12,0.15,0.22]"),
+                            EnvPreset("ملعب", 1, "[0.2,0.42,0.36]"),
+                        ).forEach { env ->
+                            AssistChip(
+                                onClick = {
+                                    lightingPreset.intValue = env.lighting
+                                    call("""{"cmd":"lighting","preset":${env.lighting}}""")
+                                    call("""{"cmd":"background","color":${env.bg}}""")
+                                    statusMsg.value = "البيئة: ${env.label} ✓"
+                                },
+                                label = { Text(env.label) },
+                            )
+                        }
+                    }
+                }
+
+                // ---- مباني وديكور: مكعبات المحرك (حجم/لون/إضاءة ذاتية) ----
+                item {
+                    Text(
+                        "مباني وديكور",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFF8FA3B8),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val boxCount = remember { mutableIntStateOf(0) }
+                        data class BldPreset(
+                            val label: String,
+                            val size: String,
+                            val posY: Float,
+                            val color: String,
+                            val emissive: Boolean = false,
+                        )
+                        listOf(
+                            BldPreset("مبنى", "[3.2,4.2,2.2]", 2.1f, "[0.42,0.48,0.58]"),
+                            BldPreset("برج", "[1.2,6,1.2]", 3f, "[0.5,0.55,0.62]"),
+                            BldPreset("جدار", "[5,1.8,0.3]", 0.9f, "[0.62,0.6,0.55]"),
+                            BldPreset("منصة", "[3,0.4,2]", 0.2f, "[0.35,0.32,0.3]"),
+                            BldPreset("عمود", "[0.4,3,0.4]", 1.5f, "[0.72,0.7,0.66]"),
+                            BldPreset("نافورة", "[1.6,0.5,1.6]", 0.25f, "[0.3,0.5,0.7]"),
+                            BldPreset("مَصباح", "[0.18,2.4,0.18]", 1.2f, "[1.1,1.0,0.65]", emissive = true),
+                            BldPreset("حاجز", "[1.6,1,0.25]", 0.5f, "[0.7,0.3,0.25]"),
+                        ).forEach { bp ->
+                            AssistChip(
+                                onClick = {
+                                    val n = boxCount.intValue++
+                                    val key = "bld_$n"
+                                    val resp = call(
+                                        """{"cmd":"box","key":"$key","name":"${bp.label}","pos":[0,${bp.posY},0],"""" +
+                                            """"rotY":0,"size":${bp.size},"color":${bp.color},"emissive":${bp.emissive}}""",
+                                    )
+                                    val id = runCatching {
+                                        org.json.JSONObject(resp).optInt("actor", -1)
+                                    }.getOrDefault(-1)
+                                    if (id >= 0) {
+                                        call("""{"cmd":"select","actor":$id}""")
+                                        call("""{"cmd":"camera","action":"frame","actor":$id}""")
+                                    }
+                                    statusMsg.value = "أُضيف ${bp.label} ✓"
+                                },
+                                label = { Text(bp.label) },
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Text(
+                        "النماذج",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFF8FA3B8),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
+                }
                 items(libraryItems) { item ->
                     Card(
                         modifier = Modifier

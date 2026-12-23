@@ -1,5 +1,6 @@
 // engine.h — scene runtime: actors, camera, lighting, update pipeline
 #pragma once
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -91,6 +92,7 @@ struct ActorInstance {
     bool jointsVisible = false;
     bool ragdollPausedAnim = false;
     Vec3 tint{1, 1, 1};   // per-actor color multiplier (0..3)
+    float emissive = 0;   // 0 = مضاء عادياً، 1 = مادة مضيئة (لا تتأثر بالإضاءة)
     std::vector<IkChain> ikChains;
     std::vector<int> majorJoints;
     std::vector<std::string> majorKeys;
@@ -110,7 +112,8 @@ struct ActorInstance {
             Mat4 w = root * world[i];
             for (int pi : model->meshes[nodes[i].mesh].primitives) {
                 const GltfPrimitive& p = model->primitives[pi];
-                for (int v = 0; v < p.vertexCount; v += 13) {
+                int step = std::max(1, p.vertexCount / 256);  // حتى 256 عينة لكل بدائية
+                for (int v = 0; v < p.vertexCount; v += step) {
                     Vec3 pos{p.positions[v * 3], p.positions[v * 3 + 1], p.positions[v * 3 + 2]};
                     bounds.expand(w.transformPoint(pos));
                 }
@@ -128,6 +131,8 @@ public:
     // model cache — key: asset path
     int createActor(const std::string& assetPath, const uint8_t* data, size_t size,
                     const std::string& name, std::string& err);
+    // مكعب وحدة (primitive) — للمباني والديكور: حجم غير منتظم عبر تحجيم العقدة
+    int createBoxActor(const std::string& name, std::string& err);
     bool removeActor(int id);
     ActorInstance* actor(int id);
     const std::vector<std::unique_ptr<ActorInstance>>& actors() const { return actors_; }
