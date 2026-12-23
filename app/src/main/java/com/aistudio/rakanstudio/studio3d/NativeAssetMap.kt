@@ -100,11 +100,26 @@ object NativeAssetMap {
     }
 
     /** بيئات الكتالوج → (نموذج المكان، مقياس، إزاحة). */
-    data class Environment(val modelId: String?, val scale: Float = 1f)
+    data class Environment(
+        val modelId: String?,
+        val scale: Float = 1f,
+        val lighting: Int = 0,
+        val background: String? = null,
+    )
 
     fun environmentFor(envId: String): Environment = when {
-        envId.contains("city") -> Environment("virtual-city", 1f)
-        envId.contains("tokyo") -> Environment("littlest-tokyo", 1f)
-        else -> Environment(null) // شبكة أرضية فقط
+        envId.contains("city") || envId == "city_plaza" -> Environment("virtual-city", 1f, 1, "[0.35,0.42,0.52]")
+        envId.contains("tokyo") -> Environment("littlest-tokyo", 1f, 3, "[0.12,0.15,0.22]")
+        envId.contains("desert") -> Environment(null, 1f, 2, "[0.72,0.6,0.38]")
+        envId.contains("beach") || envId.contains("coast") || envId.contains("harbor") -> Environment(null, 1f, 1, "[0.32,0.62,0.72]")
+        envId.contains("forest") || envId.contains("green") -> Environment(null, 1f, 1, "[0.24,0.42,0.26]")
+        envId.contains("mountain") -> Environment(null, 1f, 1, "[0.5,0.62,0.75]")
+        envId.contains("night") || envId.contains("war") || envId.contains("command") -> Environment(null, 1f, 3, "[0.05,0.065,0.09]")
+        envId.contains("palace") -> Environment(null, 1f, 0, "[0.4,0.36,0.3]")
+        envId.contains("studio") || envId.contains("stage") || envId.contains("theater") -> Environment(null, 1f, 0, "[0.05,0.065,0.09]")
+        envId.contains("lab") || envId.contains("tech") -> Environment(null, 1f, 0, "[0.06,0.12,0.16]")
+        envId.contains("industrial") || envId.contains("airbase") || envId.contains("airport") -> Environment(null, 1f, 1, "[0.3,0.34,0.4]")
+        envId.contains("aleppo") || envId.contains("street") -> Environment(null, 1f, 2, "[0.45,0.36,0.28]")
+        else -> Environment(null, 1f, 0, "[0.05,0.065,0.09]") // شبكة أرضية فقط
     }
 }

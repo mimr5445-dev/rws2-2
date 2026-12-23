@@ -32,9 +32,28 @@ class NativeStageController(val handle: Long) {
         if (handle != 0L) runCatching { RakanNativeEngine.nativeCall(handle, json) }
             .getOrDefault("{}") else "{}"
 
-    fun loadGlb(path: String, name: String, bytes: ByteArray): Int =
-        if (handle != 0L) runCatching { RakanNativeEngine.nativeLoadAsset(handle, path, name, bytes) }
-            .getOrDefault(-1) else -1
+    /**
+     * تحميل GLB → معرف الممثل. يُنفَّذ على خيط GL (queueEvent) حتى تكون رفعات GPU صحيحة؛
+     * من خيط GL مباشرة يُنفَّذ فوراً (تجنّب حجب نفس الخيط).
+     */
+    fun loadGlb(path: String, name: String, bytes: ByteArray): Int {
+        if (handle == 0L) return -1
+        val direct = {
+            runCatching { RakanNativeEngine.nativeLoadAsset(handle, path, name, bytes) }
+                .getOrDefault(-1)
+        }
+        val view = glView ?: return direct()
+        if (Thread.currentThread().name.startsWith("GLThread")) return direct()
+        val result = java.util.concurrent.atomic.AtomicInteger(-1)
+        val latch = CountDownLatch(1)
+        view.queueEvent {
+            result.set(direct())
+            latch.countDown()
+        }
+        view.requestRender()
+        latch.await(4000, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return result.get()
+    }
 
     /**
      * التقاط الإطار الحالي كصورة (على خيط GL ثم Bitmap).

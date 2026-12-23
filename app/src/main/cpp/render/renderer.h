@@ -65,7 +65,7 @@ private:
         GLint uProj, uView, uModel, uBaseColor, uMetallic, uRoughness, uUseTex, uTex;
         GLint uHemiSky, uHemiGround, uHemiInt, uKeyColor, uKeyDir, uKeyInt;
         GLint uFillColor, uFillDir, uFillInt, uRimColor, uRimInt;
-        GLint uFogColor, uFogDensity, uCamPos, uExposure, uSkinned;
+        GLint uFogColor, uFogDensity, uCamPos, uExposure, uSkinned, uEmissive;
         GLuint bonesUBO = 0;
         GLuint bonesBinding = 0;
     } lit;

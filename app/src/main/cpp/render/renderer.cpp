@@ -64,6 +64,7 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform vec3 uCamPos;
 uniform float uExposure;
+uniform float uEmissive;
 out vec4 frag;
 void main() {
     vec4 base = uBaseColor;
@@ -82,6 +83,8 @@ void main() {
     vec3 rim = uRimColor * pow(1.0 - max(dot(N, V), 0.0), 2.5) * uRimInt;
     vec3 color = albedo * (amb + diff) + uKeyColor * spec * (0.35 + 0.65 * uMetallic) + rim;
     color *= uExposure;
+    // مادة مضيئة: لون ذاتي لا تتأثر بالإضاءة
+    color = mix(color, albedo, clamp(uEmissive, 0.0, 1.0));
     float fog = 1.0 - exp(-uFogDensity * uFogDensity * vDepth * vDepth);
     color = mix(color, uFogColor, clamp(fog, 0.0, 1.0));
     frag = vec4(color, base.a);
@@ -206,6 +209,7 @@ bool Renderer::init() {
     lit.uView = glGetUniformLocation(progLit, "uView");
     lit.uModel = glGetUniformLocation(progLit, "uModel");
     lit.uBaseColor = glGetUniformLocation(progLit, "uBaseColor");
+    lit.uEmissive = glGetUniformLocation(progLit, "uEmissive");
     lit.uMetallic = glGetUniformLocation(progLit, "uMetallic");
     lit.uRoughness = glGetUniformLocation(progLit, "uRoughness");
     lit.uUseTex = glGetUniformLocation(progLit, "uUseTex");
@@ -441,6 +445,7 @@ void Renderer::render(const Engine& engine) {
         if (it == modelByPtr_.end()) continue;
         const GLModel& gm = models_[it->second];
         Mat4 root = a.rootMatrix();
+        glUniform1f(lit.uEmissive, a.emissive);
 
         for (const GLMesh& gmsh : gm.meshes) {
             if (gmsh.nodeIndex < 0 || gmsh.nodeIndex >= (int)a.world.size()) continue;

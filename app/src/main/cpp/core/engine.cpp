@@ -145,6 +145,91 @@ void detectMajorJoints(const GltfModel& model, std::vector<int>& nodesOut,
     }
 }
 
+// مكعب وحدة مشترك (يُبنى مرة واحدة) — النقطة المفردة القابلة للمشاركة عبر كل المباني
+static std::shared_ptr<GltfModel> buildCubeModel() {
+    static std::shared_ptr<GltfModel> cube;
+    if (cube) return cube;
+    auto m = std::make_shared<GltfModel>();
+    GltfPrimitive p;
+    // 24 رأساً (4 لكل وجه) لإضاءة صحيحة + 36 فهرساً
+    const float P[72] = {
+        // +Z
+        -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1,
+        // -Z
+        1, -1, -1, -1, -1, -1, -1, 1, -1, 1, 1, -1,
+        // +X
+        1, -1, 1, 1, -1, -1, 1, 1, -1, 1, 1, 1,
+        // -X
+        -1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1,
+        // +Y
+        -1, 1, 1, 1, 1, 1, 1, 1, -1, -1, 1, -1,
+        // -Y
+        -1, -1, -1, 1, -1, -1, 1, -1, 1, -1, -1, 1,
+    };
+    const float N[72] = {
+        0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+        0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
+        1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
+        -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0,
+        0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
+        0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0,
+    };
+    p.positions.assign(P, P + 72);
+    p.normals.assign(N, N + 72);
+    p.uvs = std::vector<float>(48, 0.f);
+    p.vertexCount = 24;
+    const uint32_t I[36] = {
+        0, 1, 2, 0, 2, 3,       4, 5, 6, 4, 6, 7,
+        8, 9, 10, 8, 10, 11,    12, 13, 14, 12, 14, 15,
+        16, 17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23,
+    };
+    p.indices.assign(I, I + 36);
+    p.material = 0;
+    m->primitives.push_back(std::move(p));
+    m->meshes.push_back(GltfMeshDef{{0}});
+    GltfMaterial mat;
+    mat.baseColor = {1, 1, 1, 1};
+    m->materials.push_back(mat);
+    GltfNode node;
+    node.name = "cube";
+    node.mesh = 0;
+    m->nodes.push_back(node);
+    m->sceneRoots.push_back(0);
+    m->loaded = true;
+    m->sourceName = "__cube__";
+    cube = m;
+    return cube;
+}
+
+int Engine::createBoxActor(const std::string& name, std::string& err) {
+    std::shared_ptr<GltfModel> model;
+    auto it = cache_.find("__cube__");
+    if (it != cache_.end()) {
+        model = it->second;
+    } else {
+        model = buildCubeModel();
+        cache_["__cube__"] = model;
+    }
+
+    auto inst = std::make_unique<ActorInstance>();
+    inst->id = nextId_++;
+    inst->name = name.empty() ? "box" : name;
+    inst->model = model;
+    inst->nodes = model->nodes;
+    inst->parents.resize(model->nodes.size());
+    for (size_t i = 0; i < model->nodes.size(); i++) inst->parents[i] = model->nodes[i].parent;
+    inst->world.resize(model->nodes.size());
+    inst->worldQuat.resize(model->nodes.size());
+    inst->animator.init(model.get());
+    inst->animator.captureRest(inst->nodes);
+    inst->refreshWorld();
+    inst->computeBounds();
+    int id = inst->id;
+    actors_.push_back(std::move(inst));
+    (void)err;
+    return id;
+}
+
 int Engine::createActor(const std::string& assetPath, const uint8_t* data, size_t size,
                         const std::string& name, std::string& err) {
     std::shared_ptr<GltfModel> model;

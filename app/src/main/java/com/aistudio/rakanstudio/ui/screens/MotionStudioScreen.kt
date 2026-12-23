@@ -122,7 +122,10 @@ fun MotionStudioScreen(
         NativeStageView(
             controller = stageController,
             modifier = Modifier.fillMaxSize(),
-            onFrame = { presenter.sync(state.scenario, frame) },
+            onFrame = {
+                presenter.sync(state.scenario, frame)
+                presenter.syncBlocks(state.scenario.customBlocks)
+            },
         )
 
         // 2. Floating Top Bar Capsule + Camera Pills Row (Screenshots 4, 6, 10)
